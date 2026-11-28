@@ -86,6 +86,7 @@ class Session(models.Model):
     agenda = models.JSONField(default=list, blank=True)     # the panel's shared plan: who covers which area, in what order, how many attempts were made
     assessment = models.JSONField(default=dict, blank=True)  # the private assessment record: role rubric, evidence per competency, objectives done, a short log per answer (never shown to the candidate)
     board = models.JSONField(default=dict, blank=True)      # what the panel has learned so far: claims, gaps, contradictions (shared by all interviewers)
+    lobby = models.JSONField(default=dict, blank=True)      # the team waiting room: {"ready": {"<user id>": "<time>"}, "go": true once the coordinator starts (with everyone, or without the ones who are not ready)}
 
 class Turn(models.Model):
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="turns")

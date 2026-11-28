@@ -11,7 +11,7 @@ import re
 from datetime import date, timedelta
 from urllib.parse import quote_plus
 from django.utils import timezone
-from . import team
+from . import lobby, team
 from ..models import PrepTask, Evaluation, CATS
 
 PER_DAY = 4   # a missed task is moved to the next day that has room for it (at most this many per interview per day)
@@ -111,10 +111,10 @@ def notifications(user, day=None):
     for m in TeamMember.objects.filter(workspace__user=user, responded_at__gte=recent).exclude(status="invited").select_related("workspace"):
         joined += 1
         items.append({"type": "info", "cat": "team", "key": f"join-{m.pk}", "title": f"{m.name or m.email} {'joined' if m.status == 'accepted' else 'declined'} your team", "message": ("They now see the workspace and have a share of the tasks." if m.status == "accepted" else "You can invite someone else from the team page."), "workspace": m.workspace.title, "task": None, "workspace_id": m.workspace_id, "link": f"/w/{m.workspace_id}/team/"})
-    sched = team.schedule_notes(user); items = sched + items   # the schedule comes first inside its own group, and the groups are ordered by the browser
+    sched = team.schedule_notes(user); lob = lobby.notes(user); items = sched + lob + items   # the schedule comes first inside its own group, and the groups are ordered by the browser
     done_today = team.tasks_for(user).filter(done=True, due=day).count()
     if not todo and done_today: items.insert(0, {"type": "ok", "cat": "tasks", "key": "alldone", "title": "Everything for today is done", "message": f"{done_today} task{'s' if done_today != 1 else ''} completed. Rest, or run a practice interview.", "workspace": "", "task": None})
-    return {"items": items, "count": len(todo) + invites + joined + sum(1 for i in sched if i.get("needs")), "tasks": len(todo), "today": day.isoformat(),
+    return {"items": items, "count": len(todo) + invites + joined + len(lob) + sum(1 for i in sched if i.get("needs")), "tasks": len(todo), "today": day.isoformat(),
             "cats": [{"key": k, "label": l, "icon": ic} for k, l, ic in NOTE_CATS], "alarms": team.alarms_for(user)}
 
 

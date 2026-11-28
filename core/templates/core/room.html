@@ -9,9 +9,11 @@
     <h1 id="setup-h">{{ ws.title }}</h1>
     <p class="sub">{{ ws.duration }} minute interview, {{ s.mode }} mode.{% if limit %} You have {{ limit }} seconds per answer.{% endif %} Your panel is set for this interview. Once you join, it is the real thing: you will not be able to pause it. Check your camera and microphone, then join.</p>
     {% if doc_list %}<div class="rm-row" style="display:block;margin:.4rem 0 .8rem"><b>Documents on file</b><div class="text-sm" style="opacity:.85">{% for d in doc_list %}{% if d.have %}✓{% else %}○{% endif %} {{ d.label }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% if doc_list|length %}<a href="{% url 'ws' ws.pk %}#panel" style="text-decoration:underline">Add or change documents</a> <span style="opacity:.7">(not possible once the interview starts)</span>{% endif %}</div>{% endif %}
+    {% if lobby.team %}<section class="wr" id="wr" aria-labelledby="wr-h"><h2 id="wr-h">Your team</h2><ul class="wr-who" id="wr-who"></ul><p class="wr-msg" id="wr-msg" role="status" aria-live="polite"></p>
+      <div class="wr-act"><button type="button" class="rm-btn go" id="wr-ready" hidden>I am ready</button><button type="button" class="rm-btn" id="wr-unready" hidden>I am not ready yet</button></div></section>{% endif %}
     <h2 style="margin:0 0 .6rem;font-size:.95rem;font-weight:600">Your panel</h2><div class="rm-people" id="people">{% for i in panel %}<div class="rm-person on" data-i="{{ forloop.counter0 }}"><img src="{% static i.image %}" alt=""><div><b>{{ i.name }}</b><small>{{ i.position }}. {{ i.responsibilities|truncatechars:110 }}</small></div></div>{% endfor %}</div>
   </div>
-  <div class="rm-check">
+  <div class="rm-check"{% if lobby.team and not lobby.coord %} hidden{% endif %}>
     <div class="rm-me"><video id="pre" autoplay muted playsinline></video></div>
     <div class="rm-row" id="chk-cam"><i class="dot"></i><span class="grow">Camera: not checked</span></div>
     <div class="rm-row" id="chk-mic"><i class="dot"></i><div class="grow"><span id="mic-t">Microphone: not checked</span><div class="rm-meter"><i id="meter"></i></div></div></div>
@@ -24,7 +26,7 @@
       <label><input type="checkbox" id="vconsent"><span>Let ReadyWise analyse up to 5 camera snapshots for presentation feedback. They are sent to Groq and not stored.</span></label>
       <label><input type="checkbox" id="liveconsent"><span><b>Live voice interviewer (free, beta).</b> Your microphone audio and, while your camera is on, a camera picture about once a second are streamed to Google's Gemini service during the interview. On Google's free tier Google may use this data to improve its products. ReadyWise keeps only the written transcript (and a recording only if you ticked the recording option). Leave this unticked to use the standard interview.</span></label>
     </div>
-    <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.3rem"><button class="rm-btn" onclick="checkDevices()"><i data-lucide="mic" width="16"></i><span class="bl">Check camera and microphone</span><span class="bs">Check devices</span></button><button class="rm-btn go" id="go" onclick="begin()"><i data-lucide="play" width="16"></i>Join interview</button></div>
+    <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.3rem"><button class="rm-btn" onclick="checkDevices()"><i data-lucide="mic" width="16"></i><span class="bl">Check camera and microphone</span><span class="bs">Check devices</span></button><button class="rm-btn go" id="go" onclick="begin()"{% if lobby.team and lobby.coord and not lobby.all_ready %} disabled{% endif %}><i data-lucide="play" width="16"></i>Join interview</button>{% if lobby.team and lobby.coord %}<button type="button" class="rm-btn" id="go-anyway" onclick="continueWithout()"{% if lobby.all_ready %} hidden{% endif %}><i data-lucide="users" width="16"></i>Continue without them</button>{% endif %}</div>
   </div>
 </section>
 
@@ -61,7 +63,7 @@
 </div>
 
 <script>
-const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}";
+const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}",LOBBY0={{ lobby_json|safe }};
 </script>
 <script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script>
 {% endblock %}

@@ -196,9 +196,11 @@
 .np-gn.hot{background:var(--b1);color:var(--on-b1)}
 .np-gc{display:grid;color:var(--mut);transition:transform .2s}
 .np-gh[aria-expanded="false"] .np-gc{transform:rotate(-90deg)}
-.np-gb{display:grid;gap:.5rem;padding:.2rem .6rem .65rem;border-top:1px solid var(--line);background:var(--paper)}
-.np-gb[hidden]{display:none}
-.np-gb>*:first-child{margin-top:.6rem}
+/* a group folds down when its header is pressed: the row grows from 0 to its natural height */
+.np-gb{display:grid;grid-template-rows:0fr;background:var(--paper);border-top:1px solid transparent;transition:grid-template-rows .24s ease,border-color .24s ease;overflow:hidden}
+.np-gb.open{grid-template-rows:1fr;border-top-color:var(--line)}
+.np-gi2{min-height:0;overflow:hidden;display:grid;gap:.5rem;padding:0 .6rem;visibility:hidden;transition:visibility 0s .24s,padding .24s ease}
+.np-gb.open .np-gi2{visibility:visible;padding:.8rem .6rem .65rem;transition:visibility 0s,padding .24s ease}
 .np-note b{display:flex;align-items:center;gap:.35rem}
 .np-note b svg{color:var(--b1);flex:none}
 .np-msg,.tk-msg{overflow-wrap:anywhere}
@@ -266,4 +268,4 @@
 @keyframes alring{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.1);opacity:0}}
 @keyframes alshake{0%,60%,100%{transform:rotate(0)}10%{transform:rotate(-12deg)}20%{transform:rotate(11deg)}30%{transform:rotate(-9deg)}40%{transform:rotate(7deg)}50%{transform:rotate(-4deg)}}
 .al-act{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}
-@media(prefers-reduced-motion:reduce){.al-bell,.al-bell i,.al,.np-cd .dot,.cd.now .cd-t b{animation:none}}
+@media(prefers-reduced-motion:reduce){.np-gb,.np-gi2,.np-gc{transition:none}.al-bell,.al-bell i,.al,.np-cd .dot,.cd.now .cd-t b{animation:none}}

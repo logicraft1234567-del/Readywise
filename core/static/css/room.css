@@ -231,3 +231,19 @@ body.in-room .rm-live{height:100dvh;min-height:0}
   .rm-arena .rm-plate .who{max-width:100%;min-width:0}.rm-arena .rm-plate b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;max-width:100%}
   .rm-arena[data-size="s"] .rm-plate{left:.35rem;right:.35rem;bottom:.35rem;gap:.25rem}.rm-arena[data-size="s"] .rm-plate b{font-size:.7rem}.rm-arena[data-size="s"] .rm-state{font-size:.58rem}
 }
+
+/* interview time passed: only rescheduling is offered */
+.rs-lock{border-color:var(--bad)}
+.rs-row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.35rem}.rs-row .field{flex:1;min-width:10rem}
+.tm-passed{border-color:var(--bad)}
+/* team waiting room */
+.wr{display:grid;gap:.7rem;margin:.2rem 0 1rem;padding:1rem 1.1rem;border-radius:var(--r2);background:var(--veil);border:1px solid var(--line)}
+.wr h2{margin:0;font-size:.95rem;font-weight:600}
+.wr-who{display:grid;gap:.4rem;margin:0;padding:0;list-style:none}
+.wr-who li{display:flex;align-items:center;gap:.55rem;font-size:.9rem}
+.wr-who .dot{width:9px;height:9px;border-radius:50%;background:var(--line2);flex:none}
+.wr-who li.ok .dot{background:var(--ok)}
+.wr-who small{margin-left:auto;color:var(--mut)}
+.wr-msg{margin:0;font-size:.88rem}
+.wr-act{display:flex;gap:.6rem;flex-wrap:wrap}
+.wr[hidden]{display:none}

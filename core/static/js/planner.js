@@ -41,7 +41,7 @@
     return `<div class="tk-links">${a(L.read, I.book, "Read")}${a(L.watch, I.play, "Watch")}${iv}</div>`;
   }
   /* long messages show two lines and a "Read more" button; the open ones are remembered so a refresh does not close them */
-  const OPEN = new Set(), SHUT = new Set(), LIMIT = 90;
+  const OPEN = new Set(), UNFOLDED = new Set(), LIMIT = 90;   // UNFOLDED: the notification groups the person has opened (every group starts closed)
   const kid = k => "m-" + String(k).replace(/[^\w-]/g, "");
   function more(text, key, cls = "np-msg") {
     const t = String(text || ""); if (!t) return "";
@@ -147,6 +147,7 @@
       const d = it.slot, cd = d.counting ? `<div class="np-cd"><span class="dot"></span><span data-cd-mini data-to="${esc(d.iso)}">Counting down</span></div>` : "";
       return `<article class="np-note slot ${esc(d.state)}${d.ai ? " ai" : ""}" data-slot-card="${d.id}"><b>${d.ai ? I.spark + " " : ""}${esc(it.title)}</b>${cd}${more(it.message, it.key)}${slotActions(it)}<a href="${esc(it.link)}">Open the team page</a></article>`;
     }
+    if (it.type === "lobby") return `<article class="np-note lobby"><b>${esc(it.title)}</b>${more(it.message, it.key)}<a href="${esc(it.link)}">Go to the waiting room</a></article>`;
     const a = it.type === "interview" ? `<a href="/w/${it.workspace_id}/#interview">Open the practice room</a>` : it.link ? `<a href="${esc(it.link)}">Open the team page</a>` : "";
     return `<article class="np-note ${esc(it.type)}"><b>${esc(it.title)}</b>${more(it.message, it.key)}${a}</article>`;
   }
@@ -154,17 +155,17 @@
     const cats = d.cats || [], known = new Set(cats.map(c => c.key)), out = [];
     cats.forEach(c => {
       const its = d.items.filter(i => (i.cat || "tasks") === c.key); if (!its.length) return;
-      const shut = SHUT.has(c.key), act = its.filter(i => i.needs || i.type === "invite" || i.task).length;
-      out.push(`<section class="np-g" data-g="${c.key}"><button type="button" class="np-gh" data-gh="${c.key}" aria-expanded="${!shut}" aria-controls="g-${c.key}"><span class="np-gi">${I.cat[c.key] || ""}</span><span class="np-gt">${esc(c.label)}</span><span class="np-gn${act ? " hot" : ""}">${its.length}</span><span class="np-gc">${I.chev}</span></button><div class="np-gb" id="g-${c.key}" ${shut ? "hidden" : ""}>${its.map(noteHTML).join("")}</div></section>`);
+      const shut = !UNFOLDED.has(c.key), act = its.filter(i => i.needs || i.type === "invite" || i.task).length;
+      out.push(`<section class="np-g" data-g="${c.key}"><button type="button" class="np-gh" id="gh-${c.key}" data-gh="${c.key}" aria-expanded="${!shut}" aria-controls="g-${c.key}"><span class="np-gi">${I.cat[c.key] || ""}</span><span class="np-gt">${esc(c.label)}</span><span class="np-gn${act ? " hot" : ""}">${its.length}</span><span class="np-gc">${I.chev}</span></button><div class="np-gb${shut ? "" : " open"}" id="g-${c.key}" role="region" aria-labelledby="gh-${c.key}"${shut ? " inert" : ""}><div class="np-gi2">${its.map(noteHTML).join("")}</div></div></section>`);
     });
-    const rest = d.items.filter(i => !known.has(i.cat || "tasks")); if (rest.length) out.push(`<section class="np-g"><div class="np-gb">${rest.map(noteHTML).join("")}</div></section>`);
+    const rest = d.items.filter(i => !known.has(i.cat || "tasks")); if (rest.length) out.push(`<section class="np-g"><div class="np-gb open"><div class="np-gi2">${rest.map(noteHTML).join("")}</div></div></section>`);
     return out.join("");
   }
   document.addEventListener("click", e => {   // read more / show less, and opening or closing a group, without redrawing (so typed times are kept)
     const m = e.target.closest("[data-more]");
     if (m) { const k = m.dataset.more, p = $("#" + kid(k)); if (!p) return; const o = !OPEN.has(k); o ? OPEN.add(k) : OPEN.delete(k); p.classList.toggle("open", o); m.textContent = o ? "Show less" : "Read more"; m.setAttribute("aria-expanded", o); return; }
     const g = e.target.closest("[data-gh]");
-    if (g) { const k = g.dataset.gh, body = $("#g-" + k), shut = !SHUT.has(k); shut ? SHUT.add(k) : SHUT.delete(k); if (body) body.hidden = shut; g.setAttribute("aria-expanded", !shut); }
+    if (g) { const k = g.dataset.gh, body = $("#g-" + k), unfold = !UNFOLDED.has(k); unfold ? UNFOLDED.add(k) : UNFOLDED.delete(k); if (body) { body.classList.toggle("open", unfold); body.toggleAttribute("inert", !unfold); } g.setAttribute("aria-expanded", unfold); }
   });
   /* team schedule buttons inside the bell */
   async function slotCall(btn, path, fields, ok) {
