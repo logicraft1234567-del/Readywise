@@ -2,7 +2,7 @@
 the notifications built from the plan, and the numbers behind the dashboard graphs.
 
 Rules the rest of the app relies on:
- - a task can only be completed on its own day (never ahead of time);
+ - a task can be ticked off whenever the person has actually done it, including one planned for a later day (it is shown as done and stays done);
  - a task that was missed is moved forward the next time the person opens the app, and keeps a note of the day it was first planned for,
    so the notification can say "moved from Monday";
  - nothing here calls an AI: the links are built from the research already saved on the interview.
@@ -41,7 +41,7 @@ def reschedule_missed(user, day=None):
     return len(missed)
 
 
-def can_complete(t, day=None): return t.due <= (day or today())
+def can_complete(t, day=None): return True   # anything the person has done can be ticked, even ahead of its day
 
 
 def day_label(d, day=None):
@@ -81,36 +81,41 @@ def card(t, ws=None, day=None):
     ws = ws or t.workspace; day = day or today()
     moved = bool(t.orig_due and t.orig_due != t.due and not t.done)
     return {"id": t.pk, "title": t.title, "detail": t.detail, "kind": t.kind, "category": t.category, "done": t.done, "due": t.due.isoformat(), "when": day_label(t.due, day),
-            "state": "done" if t.done else "today" if t.due <= day else "later", "can": can_complete(t, day), "workspace": ws.title, "workspace_id": ws.pk, "who": (team.display(t.assignee) if t.assignee_id else ("Whole team" if ws.team.exclude(status="declined").exists() else "")),
+            "state": "done" if t.done else "today" if t.due <= day else "later", "can": can_complete(t, day), "open": t.due <= day, "workspace": ws.title, "workspace_id": ws.pk, "who": (team.display(t.assignee) if t.assignee_id else ("Whole team" if ws.team.exclude(status="declined").exists() else "")),
             "moved": ({"from": t.orig_due.isoformat(), "label": f"{t.orig_due:%a %d %b}"} if moved else None), "auto": t.auto_added, "links": links(t, ws)}
 
 
+NOTE_CATS = [("invite", "Team invitations", "mail-plus"), ("schedule", "Team schedule", "calendar-clock"), ("tasks", "Tasks", "list-checks"), ("interview", "Interview dates", "flag"), ("team", "Team updates", "users")]
+
+
 def notifications(user, day=None):
-    """What the bell shows. Built fresh each time from the plan, so it can never be out of date."""
+    """What the bell shows, grouped by category (each item carries `cat`). Built fresh each time from the plan, so it can never be out of date."""
     day = day or today(); items = []
     todo = list(team.tasks_for(user).filter(done=False, due__lte=day).select_related("workspace").order_by("-priority", "due", "id"))
     for t in todo:
         c = card(t, day=day)
         if c["moved"]: msg = f"You missed this on {c['moved']['label']}, so it moved to {day_label(t.due, day).lower()}. Finish it today to stay on track."
         else: msg = t.detail or "Planned for today."
-        items.append({"type": "task", "title": t.title, "message": msg, "workspace": t.workspace.title, "task": c})
+        items.append({"type": "task", "cat": "tasks", "key": f"task-{t.pk}", "title": t.title, "message": msg, "workspace": t.workspace.title, "task": c})
     tomorrow = list(team.tasks_for(user).filter(done=False, due=day + timedelta(days=1)).select_related("workspace"))
-    if tomorrow: items.append({"type": "info", "title": f"Tomorrow: {len(tomorrow)} task{'s' if len(tomorrow) != 1 else ''}", "message": "; ".join(t.title for t in tomorrow[:5]) + ("." if len(tomorrow) <= 5 else f" and {len(tomorrow) - 5} more."), "workspace": "", "task": None})
+    if tomorrow: items.append({"type": "info", "cat": "tasks", "key": "tomorrow", "title": f"Tomorrow: {len(tomorrow)} task{'s' if len(tomorrow) != 1 else ''}", "message": "; ".join(t.title for t in tomorrow[:5]) + ("." if len(tomorrow) <= 5 else f" and {len(tomorrow) - 5} more."), "workspace": "", "task": None})
     for w in team.workspaces_for(user).filter(general=False, date__gte=day, date__lte=day + timedelta(days=3)).order_by("date"):
         n = (w.date - day).days
-        items.append({"type": "interview", "title": f"{w.title}: " + ("your interview is today" if n == 0 else "your interview is tomorrow" if n == 1 else f"your interview is in {n} days"), "message": "Run one more practice interview and review your weakest area.", "workspace": w.title, "task": None, "workspace_id": w.pk})
+        items.append({"type": "interview", "cat": "interview", "key": f"iv-{w.pk}", "title": f"{w.title}: " + ("your interview is today" if n == 0 else "your interview is tomorrow" if n == 1 else f"your interview is in {n} days"), "message": "Run one more practice interview and review your weakest area.", "workspace": w.title, "task": None, "workspace_id": w.pk})
+    invites = 0
     for m in team.pending_for(user):   # invitations to present together
-        items.insert(0, {"type": "invite", "title": f"{team.display(m.invited_by)} invited you to present together", "message": f"Team for \"{m.workspace.title}\". Accept to share the plan and tasks, fill in your own part and pick a time with the team.", "workspace": m.workspace.title, "task": None, "invite": m.pk})
-    from ..models import TeamMember, TimeSlot
-    recent = timezone.now() - timedelta(days=3)
+        invites += 1
+        items.insert(0, {"type": "invite", "cat": "invite", "key": f"inv-{m.pk}", "title": f"{team.display(m.invited_by)} invited you to present together", "message": f"Team for \"{m.workspace.title}\". Accept to share the plan and tasks, fill in your own part and pick a time with the team.", "workspace": m.workspace.title, "task": None, "invite": m.pk})
+    from ..models import TeamMember
+    recent = timezone.now() - timedelta(days=3); joined = 0
     for m in TeamMember.objects.filter(workspace__user=user, responded_at__gte=recent).exclude(status="invited").select_related("workspace"):
-        items.append({"type": "info", "title": f"{m.name or m.email} {'joined' if m.status == 'accepted' else 'declined'} your team", "message": ("They now see the workspace and have a share of the tasks." if m.status == "accepted" else "You can invite someone else from the team page."), "workspace": m.workspace.title, "task": None, "workspace_id": m.workspace_id, "link": f"/w/{m.workspace_id}/team/"})
-    for sl in TimeSlot.objects.filter(workspace__in=team.workspaces_for(user), chosen=False, starts__gte=timezone.now()).select_related("workspace"):
-        if (sl.votes or {}).get(str(user.id)) is None:
-            items.append({"type": "info", "title": f"Vote on a time: {sl.workspace.title}", "message": f"A practice interview was proposed for {timezone.localtime(sl.starts):%a %d %b at %H:%M}.", "workspace": sl.workspace.title, "task": None, "workspace_id": sl.workspace_id, "link": f"/w/{sl.workspace_id}/team/"})
+        joined += 1
+        items.append({"type": "info", "cat": "team", "key": f"join-{m.pk}", "title": f"{m.name or m.email} {'joined' if m.status == 'accepted' else 'declined'} your team", "message": ("They now see the workspace and have a share of the tasks." if m.status == "accepted" else "You can invite someone else from the team page."), "workspace": m.workspace.title, "task": None, "workspace_id": m.workspace_id, "link": f"/w/{m.workspace_id}/team/"})
+    sched = team.schedule_notes(user); items = sched + items   # the schedule comes first inside its own group, and the groups are ordered by the browser
     done_today = team.tasks_for(user).filter(done=True, due=day).count()
-    if not todo and done_today: items.insert(0, {"type": "ok", "title": "Everything for today is done", "message": f"{done_today} task{'s' if done_today != 1 else ''} completed. Rest, or run a practice interview.", "workspace": "", "task": None})
-    return {"items": items, "count": len(todo) + sum(1 for i in items if i["type"] == "invite" or (i["type"] == "info" and i.get("link"))), "tasks": len(todo), "today": day.isoformat()}
+    if not todo and done_today: items.insert(0, {"type": "ok", "cat": "tasks", "key": "alldone", "title": "Everything for today is done", "message": f"{done_today} task{'s' if done_today != 1 else ''} completed. Rest, or run a practice interview.", "workspace": "", "task": None})
+    return {"items": items, "count": len(todo) + invites + joined + sum(1 for i in sched if i.get("needs")), "tasks": len(todo), "today": day.isoformat(),
+            "cats": [{"key": k, "label": l, "icon": ic} for k, l, ic in NOTE_CATS], "alarms": team.alarms_for(user)}
 
 
 def progress(user):

@@ -159,3 +159,111 @@
 
 /* the bottom tab bar sits under these on phones */
 @media(max-width:1000px){.pop{bottom:calc(var(--tab-h,64px) + env(safe-area-inset-bottom,0px) + .75rem);right:.75rem;left:.75rem;width:auto}body:has(#ws-foot) .pop{bottom:calc(var(--tab-h,64px) + env(safe-area-inset-bottom,0px) + 9rem)}}
+
+/* ================= task tick: draws itself, then celebrates ================= */
+.tick{position:relative;overflow:visible}
+.tick:not(.on)::before{content:"";position:absolute;width:9px;height:5px;border:2px solid var(--b1);border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px);opacity:0;transition:opacity .15s}
+.tick:not(.on):hover::before{opacity:.55}
+.tick.on{animation:none}
+.tick.pop{animation:tickpop .42s cubic-bezier(.2,.9,.3,1.4)}
+.tick.pop svg path{stroke-dasharray:24;stroke-dashoffset:24;animation:ckdraw .34s .1s ease-out forwards}
+.tick.pop::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--ok);opacity:0;animation:tickring .62s ease-out}
+@keyframes ckdraw{to{stroke-dashoffset:0}}
+@keyframes tickring{0%{transform:scale(1);opacity:.85}100%{transform:scale(2.5);opacity:0}}
+.spark{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--ok);pointer-events:none;opacity:0;animation:sparkfly .7s var(--d,0ms) cubic-bezier(.2,.7,.3,1) forwards}
+.spark[data-k="1"]{background:var(--b1);width:5px;height:5px}
+.spark[data-k="2"]{background:var(--warn);width:4px;height:4px;border-radius:1px}
+@keyframes sparkfly{0%{transform:translate(0,0) scale(1);opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}}
+.tk.tk-win{animation:tkpulse .5s ease-out}
+.tk.tk-win::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(100deg,transparent 40%,color-mix(in srgb,var(--ok) 26%,transparent) 50%,transparent 60%) 100% 0/300% 100% no-repeat;animation:tksweep .85s .05s ease-out forwards}
+.tk.tk-win .tk-t{animation:tktitle .6s ease-out}
+@keyframes tkpulse{0%{transform:scale(1)}35%{transform:scale(1.012)}100%{transform:scale(1)}}
+@keyframes tksweep{to{background-position:0 0}}
+@keyframes tktitle{0%{color:var(--ink)}100%{color:var(--mut)}}
+.tk.later .tick:not(.on){border-style:dashed}
+.bump{display:inline-block;animation:bump .5s ease-out}
+@keyframes bump{40%{transform:scale(1.5);color:var(--ok)}}
+@media(prefers-reduced-motion:reduce){.tick.pop,.tick.pop::after,.tk.tk-win,.tk.tk-win::after,.tk.tk-win .tk-t,.bump{animation:none}.tick.pop svg path{animation:none;stroke-dashoffset:0}.spark{display:none}}
+
+/* ================= notifications grouped by category ================= */
+.np-list{padding:.5rem;gap:.35rem;align-content:start}
+.np-g{background:var(--surface);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden}
+.np-gh{appearance:none;width:100%;display:flex;align-items:center;gap:.6rem;padding:.65rem .8rem;background:transparent;border:0;font:inherit;color:var(--ink);cursor:pointer;text-align:left}
+.np-gh:hover{background:var(--soft)}
+.np-gi{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--soft);color:var(--b1);flex:none}
+.np-gt{font-weight:600;font-size:.9rem;flex:1}
+.np-gn{min-width:22px;height:22px;padding:0 7px;border-radius:99px;display:grid;place-items:center;font-size:.74rem;font-weight:600;background:var(--chipbg);color:var(--ink2);font-variant-numeric:tabular-nums}
+.np-gn.hot{background:var(--b1);color:var(--on-b1)}
+.np-gc{display:grid;color:var(--mut);transition:transform .2s}
+.np-gh[aria-expanded="false"] .np-gc{transform:rotate(-90deg)}
+.np-gb{display:grid;gap:.5rem;padding:.2rem .6rem .65rem;border-top:1px solid var(--line);background:var(--paper)}
+.np-gb[hidden]{display:none}
+.np-gb>*:first-child{margin-top:.6rem}
+.np-note b{display:flex;align-items:center;gap:.35rem}
+.np-note b svg{color:var(--b1);flex:none}
+.np-msg,.tk-msg{overflow-wrap:anywhere}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.clamp.open{display:block;-webkit-line-clamp:unset;overflow:visible}
+.np-more{appearance:none;background:none;border:0;padding:.15rem 0 0;margin-top:.1rem;font:inherit;font-size:.82rem;font-weight:600;color:var(--b1);cursor:pointer}
+.np-more:hover{text-decoration:underline;text-underline-offset:3px}
+.np-more:focus-visible,.np-gh:focus-visible{outline:2px solid var(--b1);outline-offset:-2px;border-radius:var(--r2)}
+.np-act{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.6rem}
+.np-times{display:grid;gap:.45rem;margin-top:.6rem}
+.np-times label{display:grid;gap:.25rem;font-size:.82rem;color:var(--mut)}
+.np-times .field{width:100%;padding:.45rem .6rem}
+.np-times .btn{justify-self:start}
+.np-note.slot.cancelled{border-color:var(--bad)}
+.np-note.slot.cancelled>b{color:var(--bad)}
+.np-note.slot.proceed,.np-note.slot.open.ai{border-color:var(--b1)}
+.np-cd{display:flex;align-items:center;gap:.45rem;margin-top:.25rem;font-size:.82rem;font-weight:600;color:var(--b1);font-variant-numeric:tabular-nums}
+.np-cd .dot{width:7px;height:7px;border-radius:50%;background:var(--b1);animation:cdblink 1.4s ease-in-out infinite}
+@keyframes cdblink{50%{opacity:.25}}
+
+/* ================= team schedule ================= */
+.tm-how{font-size:.9rem;color:var(--ink2);line-height:1.6;max-width:68ch;margin:.1rem 0 .8rem}
+.ts{display:grid;gap:.75rem;padding:1rem 1.1rem;transition:border-color .2s}
+.ts.on,.ts.st-proceed{border-color:var(--ok)}
+.ts.st-cancelled{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 4%,var(--glass))}
+.ts.st-cancelled .ts-when{text-decoration:line-through;text-decoration-thickness:1px;color:var(--mut)}
+.ts.ai{border-color:var(--b1)}
+.ts-top{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.ts-when{font-family:var(--display);font-weight:500;font-size:1.35rem;letter-spacing:-.015em}
+.ts-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
+.ts-note{display:flex;gap:.5rem;align-items:flex-start;margin:0;font-size:.9rem;line-height:1.55;color:var(--ink2);padding:.65rem .8rem;border-radius:var(--r2);background:var(--soft)}
+.ts-note svg{flex:none;margin-top:.2em;color:var(--b1)}
+.ts.st-cancelled .ts-note{background:color-mix(in srgb,var(--bad) 9%,transparent)}
+.ts-times{display:grid;gap:.5rem;padding:.85rem .95rem;border:1px dashed var(--line2);border-radius:var(--r2)}
+.ts-times label{display:grid;gap:.15rem}.ts-times label small{color:var(--mut);font-size:.82rem}
+.ts-coord{display:grid;gap:.45rem}.ts-coord small{color:var(--mut);font-size:.84rem}
+.tm-q{font-size:.88rem;color:var(--mut);margin-right:.3rem}
+.tm-vote{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
+.chip.bad{background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad)}
+.tm-who{display:flex;flex-wrap:wrap;gap:.35rem}
+.tm-sec .sec-title .np-link{margin-left:auto}
+
+/* the countdown dial: the one memorable thing on the team page */
+.cd{position:relative;display:flex;align-items:center;gap:.85rem;padding:.4rem 1rem .4rem .45rem;border-radius:99px;background:var(--soft);min-width:0}
+.cd-ring{width:64px;height:64px;flex:none;transform:rotate(-90deg)}
+.cd-bg,.cd-fg{fill:none;stroke-width:5}
+.cd-bg{stroke:color-mix(in srgb,var(--b1) 16%,transparent)}
+.cd-fg{stroke:var(--b1);stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset 1s linear}
+.cd-t{display:grid;line-height:1.05}
+.cd-t b{font-family:var(--display);font-weight:500;font-size:1.7rem;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--b1);white-space:nowrap}
+.cd-t small{color:var(--mut);font-size:.8rem;margin-top:.2rem}
+.cd.now{background:var(--ok-bg)}.cd.now .cd-fg{stroke:var(--ok)}.cd.now .cd-t b{color:var(--ok);animation:cdblink 1s ease-in-out infinite}
+@media(max-width:520px){.cd{width:100%}.cd-t b{font-size:1.45rem}}
+
+/* ================= the alarm ================= */
+.al{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:1rem;background:color-mix(in srgb,#000A29 62%,transparent);backdrop-filter:blur(6px);animation:alin .25s ease-out}
+@keyframes alin{from{opacity:0}}
+.al-card{width:min(440px,100%);padding:2rem 1.6rem 1.5rem;text-align:center;background:var(--surface);border:1px solid var(--line);border-radius:var(--r4);box-shadow:var(--lift)}
+.al-card h2{font-size:1.7rem;margin:1rem 0 .4rem}
+.al-card p{color:var(--ink2);margin:0 0 1.2rem;line-height:1.55}
+.al-bell{position:relative;width:76px;height:76px;margin:0 auto;border-radius:50%;display:grid;place-items:center;background:var(--b1);color:var(--on-b1);animation:alshake .9s ease-in-out infinite}
+.al-bell svg{position:relative}
+.al-bell i{position:absolute;inset:0;border-radius:50%;border:2px solid var(--b1);animation:alring 1.8s ease-out infinite}
+.al-bell i.r2{animation-delay:.9s}
+@keyframes alring{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.1);opacity:0}}
+@keyframes alshake{0%,60%,100%{transform:rotate(0)}10%{transform:rotate(-12deg)}20%{transform:rotate(11deg)}30%{transform:rotate(-9deg)}40%{transform:rotate(7deg)}50%{transform:rotate(-4deg)}}
+.al-act{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}
+@media(prefers-reduced-motion:reduce){.al-bell,.al-bell i,.al,.np-cd .dot,.cd.now .cd-t b{animation:none}}

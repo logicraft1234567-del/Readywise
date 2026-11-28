@@ -381,15 +381,13 @@ def ws_delete(request, pk): mine(Workspace, request, pk, owner=True).delete(); r
 @login_required
 @require_POST
 def toggle_task(request, pk):
-    """Tick a task off (or undo it). Only a task that belongs to today can be completed: tasks for later days stay locked until their day."""
+    """Tick a task off (or undo it) whenever the person has done it, today's tasks and upcoming ones alike."""
     planner.reschedule_missed(request.user)
     t = mine(PrepTask, request, pk)
     if t.assignee_id and t.assignee_id != request.user.id and t.workspace.user_id != request.user.id: return JsonResponse({"error": "This task belongs to a teammate."}, status=403)
     day = planner.today()
-    if not t.done and not planner.can_complete(t, day): return JsonResponse({"error": f"This task opens on {t.due:%A %d %B}. You can complete it that day."}, status=400)
-    if t.done and t.due != day: return JsonResponse({"error": "Only today's tasks can be changed."}, status=400)
     t.done = not t.done; t.completed_at = timezone.now() if t.done else None; t.save(update_fields=["done", "completed_at"])
-    n = PrepTask.objects.filter(workspace=t.workspace); return JsonResponse({"done": t.done, "id": t.pk, "workspace_id": t.workspace_id, "done_count": n.filter(done=True).count(), "total": n.count(), "due_count": team.tasks_for(request.user).filter(done=False, due__lte=day).count()})
+    n = PrepTask.objects.filter(workspace=t.workspace); return JsonResponse({"done": t.done, "id": t.pk, "state": "done" if t.done else "today" if t.due <= day else "later", "workspace_id": t.workspace_id, "done_count": n.filter(done=True).count(), "total": n.count(), "due_count": team.tasks_for(request.user).filter(done=False, due__lte=day).count()})
 
 @login_required
 def notifications(request):
@@ -404,7 +402,7 @@ def team_page(request, pk):
     for m in ws.team.exclude(status="declined").select_related("user").order_by("id"):
         people.append({"id": m.pk, "name": m.name or m.email, "email": m.email, "role": "Teammate", "part": m.part, "me": m.user_id == request.user.id, "tasks": open_(m.user) if m.user else 0, "status": m.status})
     shared = ws.tasks.filter(done=False, assignee=None).count(); my_part = (ws.details or {}).get("coordinator_part", "") if coord else (me.part if me else "")
-    return render(request, "core/team.html", {"ws": ws, "coord": coord, "people": people, "my_part": my_part, "slots": [team.slot_view(s, request.user) for s in ws.slots.order_by("starts")],
+    return render(request, "core/team.html", {"ws": ws, "coord": coord, "people": people, "my_part": my_part, "slots": _slot_views(ws, request.user), "sig": team.signature(ws),
                                               "room": team.MAX_TEAM - team.size(ws), "max": team.MAX_TEAM, "shared": shared, "has_plan": ws.tasks.exists(), "kind": kinds.profile(ws.kind)["label"], "scheduled": ws.scheduled_at})
 
 @login_required
@@ -438,21 +436,76 @@ def team_split(request, pk):
     if not ws.tasks.exists(): messages.error(request, "Generate the plan first, then the tasks can be shared out."); return redirect("team", pk=pk)
     load = team.split_tasks(ws); messages.success(request, "Tasks shared out between " + str(len(load) or 1) + " people." if load else "You are the only person on the team, so every task is yours."); return redirect("team", pk=pk)
 
+def _slot_views(ws, user):
+    for s in ws.slots.filter(state__in=("open", "proceed")): team.sync(s)   # cancels, starts countdowns and lets a time go ahead before it is drawn
+    return [team.slot_view(s, user) for s in ws.slots.exclude(state="replaced").order_by("-created")[:8]]
+
+def _xhr(request): return request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+def _reply(request, pk, msg, ok=True, **extra):
+    """Team actions answer the bell's buttons with JSON and the team page's forms with a redirect."""
+    if _xhr(request): return JsonResponse(dict(ok=ok, message=msg, **extra, **({} if ok else {"error": msg})), status=200 if ok else 400)
+    (messages.success if ok else messages.error)(request, msg); return redirect("team", pk=pk)
+
+def _local_dt(raw):
+    return timezone.make_aware(datetime.datetime.strptime(raw.strip().replace("T", " ")[:16], "%Y-%m-%d %H:%M"))
+
 @login_required
 @require_POST
 def team_slot(request, pk):
+    """Only the coordinator sets the time; everyone else is told and answers free or busy."""
     ws = mine(Workspace, request, pk)
+    if not team.is_coordinator(request.user, ws): return _reply(request, pk, "Only the coordinator sets the time. You will be asked to say if you are free.", ok=False)
     try:
-        starts = timezone.make_aware(datetime.datetime.strptime(f"{request.POST.get('date', '')} {request.POST.get('time', '')}", "%Y-%m-%d %H:%M")); slot = team.propose_slot(ws, request.user, starts)
-        messages.success(request, "Time confirmed. Everyone is free then." if slot.chosen else "Time proposed. The others are asked to vote in their notifications.")
-    except ValueError as e: messages.error(request, str(e) if "future" in str(e) or "several" in str(e) else "Pick a date and a time.")
-    return redirect("team", pk=pk)
+        starts = _local_dt(f"{request.POST.get('date', '')} {request.POST.get('time', '')}"); slot = team.propose_slot(ws, request.user, starts)
+        return _reply(request, pk, "Time confirmed. Everyone is free then." if slot.chosen else "Time sent. Everyone on the team was notified and asked if they are free.")
+    except ValueError as e: return _reply(request, pk, str(e) if "future" in str(e) or "several" in str(e) else "Pick a date and a time.", ok=False)
 
 @login_required
 @require_POST
 def team_vote(request, pk, sid):
-    ws = mine(Workspace, request, pk); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws); slot = team.vote_slot(slot, request.user, request.POST.get("vote") == "yes")
-    messages.success(request, "Time confirmed. Everyone is free then." if slot.chosen else "Your answer is saved."); return redirect("team", pk=pk)
+    ws = mine(Workspace, request, pk); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws)
+    try: slot = team.vote_slot(slot, request.user, request.POST.get("vote") == "yes")
+    except ValueError as e: return _reply(request, pk, str(e), ok=False)
+    yes = request.POST.get("vote") == "yes"
+    msg = "Time confirmed. Everyone is free then." if slot.chosen else "The time was cancelled because more people are busy than free. Tell us when you are free." if slot.state == "cancelled" else "You are marked free. The countdown has started." if yes and slot.countdown_from else "You are marked free." if yes else "You are marked busy. Tell us when you are free instead."
+    return _reply(request, pk, msg, state=slot.state, needs_times=team.slot_view(slot, request.user)["needs_times"])
+
+@login_required
+@require_POST
+def team_times(request, pk, sid):
+    """A person says when they ARE free. Several people giving different times is fine: the AI picks what works best."""
+    ws = mine(Workspace, request, pk); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws); raw = request.POST.getlist("when") or request.POST.getlist("when[]")
+    try:
+        times = [_local_dt(x) for x in raw if x.strip()]; team.give_times(slot, request.user, times); slot.refresh_from_db()
+        newer = slot.children.order_by("-id").first()
+        return _reply(request, pk, "The AI picked a new time from everyone's answers. It was sent to the whole team to approve." if newer else "Thanks. The AI will pick the best time once everyone who was busy has answered.", picked=bool(newer))
+    except ValueError as e: return _reply(request, pk, str(e) if "future" in str(e) else "Pick a date and a time.", ok=False)
+
+@login_required
+@require_POST
+def team_proceed(request, pk, sid):
+    """The coordinator carries on at this time without the people who are busy."""
+    ws = mine(Workspace, request, pk, owner=True); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws)
+    try: team.proceed(slot, request.user)
+    except ValueError as e: return _reply(request, pk, str(e), ok=False)
+    return _reply(request, pk, "Going ahead without the people who are busy. The countdown has started and everyone was told.")
+
+@login_required
+@require_POST
+def team_pick(request, pk, sid):
+    """The coordinator asks the AI to pick the best time now, from the times people have already given."""
+    ws = mine(Workspace, request, pk, owner=True); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws); new = team.pick_now(slot)
+    return _reply(request, pk, "The AI picked a time and sent it to the team to approve." if new else "Nobody has given a time yet, so the AI has nothing to choose from.", ok=bool(new))
+
+@login_required
+@require_POST
+def team_alarm(request, pk, sid):
+    ws = mine(Workspace, request, pk); team.ack_alarm(get_object_or_404(TimeSlot, pk=sid, workspace=ws), request.user); return JsonResponse({"ok": True})
+
+@login_required
+def team_state(request, pk):
+    ws = mine(Workspace, request, pk); _slot_views(ws, request.user); return JsonResponse({"sig": team.signature(ws)})
 
 @login_required
 @require_POST

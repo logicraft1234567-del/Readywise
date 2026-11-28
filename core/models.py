@@ -135,3 +135,10 @@ class TimeSlot(models.Model):
     starts = models.DateTimeField(); proposed_by = models.ForeignKey(User, on_delete=models.CASCADE)
     votes = models.JSONField(default=dict, blank=True)   # {"<user id>": "yes" | "no"}
     chosen = models.BooleanField(default=False); created = models.DateTimeField(auto_now_add=True)
+    state = models.CharField(max_length=10, default="open")   # open (people are answering) / cancelled (more busy than free) / proceed (going ahead) / replaced (a newer time took over)
+    alts = models.JSONField(default=dict, blank=True)         # {"<user id>": ["<ISO time they are free>", ...]}: when each person says they are free instead
+    countdown_from = models.DateTimeField(null=True, blank=True)   # when the countdown to this time began (someone said they are free)
+    rung = models.JSONField(default=list, blank=True)         # user ids who already heard the alarm for this time
+    ai = models.BooleanField(default=False)                   # this time was picked by the AI after another one was cancelled
+    note = models.TextField(blank=True)                       # why it was cancelled, or why the AI picked this time
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")

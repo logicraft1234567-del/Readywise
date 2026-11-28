@@ -1,3 +1,28 @@
+# Team schedule, countdown and alarm, grouped notifications, tick-anything tasks
+
+## Team schedule (team page and bell)
+- **Only the coordinator sets the time.** Everyone on the team is notified at once (bell + email) and asked "free" or "busy".
+- **Countdown.** As soon as a teammate says they are free, a countdown dial starts on the team page (and a live "Starts in ..." line in the bell). It is kept in step with the server, so it survives reloads.
+- **Alarm.** When the time arrives an alarm rings in the app (synthesised sound, full-screen card, vibration, tab title flash, desktop notification if allowed) for everyone who did not say busy. It rings once per person. "Test the alarm sound" on the team page checks the volume (browsers only allow sound after a click).
+- **More busy than free = cancelled.** The time is cancelled automatically, everyone is told, and everyone is asked "when are you free instead?" (up to three times each, from the bell or the team page).
+- **The AI picks the best time.** Once everyone who was busy has answered (or the coordinator presses "Let the AI pick the best time now") the AI chooses from the times people offered. The answers can all be different: the time that fits the most people (within 45 minutes) wins, and when nobody overlaps the one that asks the others to move least. The AI only picks among those candidates and writes the one-line reason; if it is down or answers badly the computed best time is used. The pick goes to the coordinator and the whole team to approve (people who offered that time are already marked free).
+- **Continue without them.** Whenever somebody is busy, the coordinator can still go ahead with the people who are free; the countdown starts and the busy people are told (no alarm for them).
+- When a time is confirmed or going ahead the workspace date/time and the calendar follow it, as before.
+- Files: `services/team.py` (scheduling rewritten), `views.py` (`team_slot`, `team_vote`, `team_times`, `team_proceed`, `team_pick`, `team_alarm`, `team_state`), `urls.py`, `models.py` + migration `0020_timeslot_countdown_ai` (run `python manage.py migrate`), `templates/core/team.html`.
+
+## Notifications grouped by category, with Read more
+- The bell groups notifications into Team invitations, Team schedule, Tasks, Interview dates and Team updates. Each group opens and closes and shows how many it holds (blue when something needs you).
+- Long messages show two lines with a **Read more** / **Show less** button. Open groups and messages stay as you left them when the list refreshes (every 45 s), and a refresh never wipes a time you are typing.
+- Team schedule items have their own buttons right in the bell: I am free / I am busy, send my time, Continue without them, Let the AI pick.
+
+## Tasks: tick what you have done
+- Any task can be ticked as soon as it is done, including tasks planned for later days (they move to Done and count in your progress); any tick can be undone. Teammates still cannot tick each other's tasks.
+- The tick now draws itself, sends out a ring and a burst of sparks, the card gets a green sweep and the title greys out; on the Tasks page the card then slides into Done and the Done counter bumps. Reduced-motion settings turn the animation off.
+- Files: `services/planner.py`, `views.toggle_task`, `static/js/planner.js`, `static/css/planner.css`, `templates/core/tasks.html`.
+
+## Tests
+`tests/test_team.py` (new schedule tests: notify, countdown, alarm, busy gets no alarm, cancel, AI pick with different answers, continue without them, ask the AI now, grouping) and `tests/test_planner.py` (ticking ahead of the day). The 23 failures in `test_flow.py`/`test_dictate.py` and the one in `test_build_and_report.py` also fail on the folder you uploaded; they are not caused by this change.
+
 # Scoring, research and transcription integrity upgrade
 
 ## Root causes found
