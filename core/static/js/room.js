@@ -98,10 +98,11 @@ function buildStage() {
 function layoutSquares() {
   const a = document.querySelector(".rm-arena"); if (!a) return; const host = a.parentElement, cs = getComputedStyle(host);
   const n = PANEL.length + 1, gap = innerWidth <= 900 ? 8 : 12, W = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = a.clientHeight; if (W <= 0 || !H) return;
-  let best = 0, cols = Math.min(2, n);
+  let best = 0, cols = Math.min(2, n); const phone = innerWidth <= 900;
   for (let c = 1; c <= Math.min(2, n); c++) { const r = Math.ceil(n / c), s = Math.min((W - gap * (c - 1)) / c, (H - gap * (r - 1)) / r); if (s > best + 1) { best = s; cols = c; } }   // at most 2 columns
-  const sq = Math.max(56, Math.floor(Math.min(best, 900)));
-  a.style.setProperty("--sq", sq + "px"); a.style.setProperty("--cols", cols); a.dataset.size = sq < 120 ? "xs" : sq < 190 ? "s" : "l";   // the grid is exactly as wide as its columns, so the squares form clean rows
+  if (phone && n > 1) { cols = Math.min(2, n); const r = Math.ceil(n / cols); best = Math.min((W - gap * (cols - 1)) / cols, (H - gap * (r - 1)) / r); }
+      const sq = Math.max(56, Math.floor(Math.min(best * (phone ? .9 : 1), 900)));
+  a.style.setProperty("--sq", sq + "px"); a.style.setProperty("--cols", cols); a.dataset.size = sq < 120 ? "xs" : sq < 200 ? "s" : "l";   // the grid is exactly as wide as its columns, so the squares form clean rows
 }
 window.addEventListener("resize", layoutSquares);
 if (window.ResizeObserver) { const _a = document.querySelector(".rm-arena"); if (_a) { new ResizeObserver(layoutSquares).observe(_a); new ResizeObserver(layoutSquares).observe(_a.parentElement); } }

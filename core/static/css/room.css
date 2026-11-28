@@ -215,3 +215,19 @@ body.in-room .rm-live{height:100dvh;min-height:0}
   .rm-stagecol{padding:.5rem;gap:.4rem}.rm-arena{flex:1 1 0;min-height:0}
   .rm-cap{min-height:2.6rem}.rm-cap p{font-size:.95rem;padding:.45rem .8rem}
 }
+
+/* ---------- phones: faces fill the screen, no caption text, controls float at the bottom ---------- */
+@media (max-width:900px){
+  .rm .rm-cap,.rm .rm-status,.rm .rm-toggle-log,.rm .rm-log,.rm .rm-live-cap{display:none!important}
+  .rm-live:not(.build) .rm-stagecol{padding:.4rem .4rem calc(84px + env(safe-area-inset-bottom,0px));gap:.4rem}
+  .rm-live:not(.build) .rm-arena{flex:1 1 0;min-height:0}
+  .rm .rm-ctl{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:320;margin:0;width:max-content;max-width:calc(100vw - 16px);flex-wrap:nowrap;gap:.35rem;padding:.4rem .5rem}
+  .rm .rm-ctl .rm-btn{min-width:46px;width:46px;height:46px;padding:0;flex:none}
+  .rm .rm-ctl .rm-btn.end{margin-left:.15rem}
+  .rm .rm-type.show{position:fixed;left:8px;right:8px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:321}
+}
+@media (max-width:360px){.rm .rm-ctl{gap:.25rem;padding:.35rem}.rm .rm-ctl .rm-btn{min-width:42px;width:42px;height:42px}}
+@media (max-width:900px){
+  .rm-arena .rm-plate .who{max-width:100%;min-width:0}.rm-arena .rm-plate b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;max-width:100%}
+  .rm-arena[data-size="s"] .rm-plate{left:.35rem;right:.35rem;bottom:.35rem;gap:.25rem}.rm-arena[data-size="s"] .rm-plate b{font-size:.7rem}.rm-arena[data-size="s"] .rm-state{font-size:.58rem}
+}
