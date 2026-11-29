@@ -13,7 +13,7 @@ from . import identity as ident, findings as fnd
 from ..models import Finding, Profile
 
 STATUS = ("confirmed", "candidate_reported", "inferred")
-BUDGET_ANGLE, BUDGET_EVIDENCE = 40, 60   # seconds a web angle / the forums and videos may take before the research moves on without it
+BUDGET_ANGLE, BUDGET_EVIDENCE = 30, 42   # seconds a web angle / the forums and videos may take before the research moves on without it
 WORKERS = 5  # parallel searches; the research keys rotate underneath (kept low: Groq counts tokens per minute across all requests)
 SOCIAL = ("linkedin.com", "facebook.com", "x.com", "twitter.com", "tiktok.com", "instagram.com")  # pages we cannot read without logging in
 
@@ -104,7 +104,7 @@ def _search(prompt):
     """One search, retried once after a pause if the rate limit was hit."""
     try: return ai.search(prompt, temperature=0.3)
     except ai.AIError as e:
-        if "429" in str(e) or "rate" in str(e).lower(): time.sleep(8); return ai.search(prompt, temperature=0.3)
+        if "429" in str(e) or "rate" in str(e).lower(): time.sleep(3); return ai.search(prompt, temperature=0.3)
         raise
 
 def _fetch_all(urls):
@@ -148,14 +148,17 @@ def _task_videos(ws, ctx, lang):
         for s in src:
             for vid in evidence.video_ids([s["url"]]): titles.setdefault(vid, s.get("title", ""))
         ids, tries = evidence.video_ids([text] + [s["url"] for s in src]), 4
-    notes, heard_ids = [], set()
-    for vid in ids[:tries]:
-        if len(heard_ids) >= 4: break
-        rows = evidence.transcript(vid)
-        if not rows: continue
-        try: summary = ai.call(_video_summary_prompt(ws, ctx, titles.get(vid, ""), vid, evidence.transcript_text(rows), lang), temperature=0.2, purpose="research")[0]
-        except ai.AIError: continue
-        if "NOT_RELEVANT" in summary[:40]: continue
+    notes, heard_ids = [], set(); snap = ai.snapshot()
+    def read(vid):   # one video: its transcript, then a summary of what it says about this interview
+        with ai.adopt(snap):
+            rows = evidence.transcript(vid)
+            if not rows: return None
+            try: summary = ai.call(_video_summary_prompt(ws, ctx, titles.get(vid, ""), vid, evidence.transcript_text(rows), lang), temperature=0.2, purpose="research")[0]
+            except ai.AIError: return None
+            return None if "NOT_RELEVANT" in summary[:40] else summary
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(ids[:tries])))) as ex: summaries = list(ex.map(read, ids[:tries]))   # all at once; the most relevant four (in order) are kept
+    for vid, summary in zip(ids[:tries], summaries):
+        if not summary or len(heard_ids) >= 4: continue
         heard_ids.add(vid); notes.append(f"VIDEO: {titles.get(vid) or vid} (https://youtu.be/{vid}) transcript read\n{summary}")
     by_url = {s["url"]: s for s in src}
     for v in ids[:tries]:
@@ -380,8 +383,8 @@ def run(ws, progress=None):
     ws.research = d; ws.sources = [dict(s, retrieved=str(date.today())) for s in sources[:30]]; ws.researched_at = timezone.now(); ws.research_cache = {}
     ws.save(update_fields=["research", "sources", "researched_at", "research_cache"])  # only these fields: the job state and progress are updated separately while this runs
     if progress: progress(step=total + 1, steps=labels, found=found[:14], done=list(range(total + 1)), active=[total + 1])
-    try: panelplan.allocate(ws, use_ai=True)  # the system picks the panel and difficulty from the research
-    except ai.AIError: panelplan.allocate(ws, use_ai=False)  # the research is saved either way; a failed panel choice falls back to the rule-based one
+    panelplan.allocate(ws, use_ai=False)   # the panel and difficulty are picked from the research at once (rules); the AI refines the choice in the background below
+    panelplan.refine_later(ws.pk)
 
 def brief(ws, limit=1800):
     """Short digest of the research for the interviewers and the prep plan, so research really shapes what gets asked."""

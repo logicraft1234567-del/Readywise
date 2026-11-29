@@ -92,6 +92,13 @@ def _gemini_search(prompt, system, temperature, keys=None, models=None):
         except Exception as e: last = AIError(f"Could not reach Gemini: {e}")
     raise last or AIError("Gemini could not answer.")
 
+def snapshot(): return dict(vars(_ctx))
+class adopt:
+    """`with ai.adopt(snap):` in a worker thread: the same patience, key and time budget as the thread that started it (snap = ai.snapshot())."""
+    def __init__(self, snap): self.s = snap
+    def __enter__(self): self.old = dict(vars(_ctx)); vars(_ctx).update(self.s); return self
+    def __exit__(self, *a): vars(_ctx).clear(); vars(_ctx).update(self.old)
+
 def _left():
     u = getattr(_ctx, "until", None); return None if u is None else u - time.time()
 def current_wait(): return getattr(_ctx, "wait", None)   # so a thread pool can pass the patience on to its workers

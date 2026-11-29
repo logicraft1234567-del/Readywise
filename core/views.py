@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import *
-from .services import team, agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, lobby, schedule
+from .services import team, agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, lobby, schedule, warmup
 from .services import transcript as tsq, findings as fnd
 from . import jobs
 
@@ -358,7 +358,9 @@ def do_allocate(request, pk):
     try: size = int(json.loads(request.body or b"{}").get("size") or 0) or None
     except (ValueError, TypeError, AttributeError): size = None
     if size and not panelplan.research_size(ws): ws.allocation = dict(ws.allocation or {}, chosen=max(1, min(3, size))); ws.save(update_fields=["allocation"])   # the candidate only chooses when the research could not tell
-    panelplan.allocate(ws, use_ai=bool(ws.research), size=size if not panelplan.research_size(ws) else None); return JsonResponse({"ok": True, "size": ws.panel.count()})
+    panelplan.allocate(ws, use_ai=False, size=size if not panelplan.research_size(ws) else None)   # at once, by rules
+    if ws.research: panelplan.refine_later(ws.pk)   # then the AI improves the pick in the background
+    return JsonResponse({"ok": True, "size": ws.panel.count()})
 
 @login_required
 @require_POST
@@ -600,6 +602,10 @@ def room(request, pk):
         messages.error(request, schedule.CLOSED.format(when=sc["when"])); return redirect(f"/w/{s.workspace_id}/#interview")
     if not s.workspace.panel.exists(): panelplan.allocate(s.workspace)   # ReadyWise, not the candidate, decides who is on the panel
     cands = agents.session_panel(s)
+    if s.status == "open" and not (s.assessment or {}).get("clock") and (not lobby.is_team(s.workspace) or team.is_coordinator(request.user, s.workspace)):
+        try:
+            if warmup.claim(s): jobs.dispatch(jobs.warm_task, s.pk)   # the panel gets ready in the background while the candidate checks the camera and waits in the lobby
+        except Exception: pass
     return render(request, "core/room.html", {"doc_list": agents.doc_checklist(s.workspace), "s": s, "ws": s.workspace, "panel": cands, "limit": LIMITS.get(s.mode, 0), "rec_lang": langs.code(agents.session_language(s)), "lang": agents.session_language(s),
         "panel_json": json.dumps([_iv(i) for i in cands]), "lobby": lobby.state(s, request.user), "lobby_json": json.dumps(lobby.state(s, request.user))})
 
@@ -794,9 +800,9 @@ def room_live_token(request, pk):
     if lobby.is_team(s.workspace): return JsonResponse({"error": "Live voice is not available in a team interview. The standard interview is used."}, status=400)
     stop = _blocked(s, request.user)
     if stop: return stop
-    s = _start_clock(s)   # same: the clock starts when the interview does
     try: body = json.loads(request.body or b"{}")
     except ValueError: body = {}
+    if not body.get("warm"): s = _start_clock(s)   # the clock starts when the interview does; a connection opened early in the lobby ("warm") does not start it
     try: return JsonResponse(live.mint(s, only=body["iv"]) if isinstance(body.get("iv"), int) else live.mint(s))   # one interviewer's token for a reconnect, otherwise the whole panel
     except Exception: return JsonResponse({"error": "The live voice could not start."}, status=502)
 
@@ -869,6 +875,17 @@ def room_live_challenge(request, pk):
 def room_lobby(request, pk):
     """The waiting room as it is now. The room polls this so everybody sees who is ready."""
     s = mine(Session, request, pk); return JsonResponse(lobby.state(s, request.user))
+
+@login_required
+def room_warm(request, pk):
+    """How ready the panel is. The room page asks every second or so while the candidate is in setup or the lobby; Join waits for it only if it is not done yet."""
+    s = mine(Session, request, pk)
+    if s.status != "open": return JsonResponse({"state": "none", "ready": True, "live": False})
+    if not lobby.is_team(s.workspace) or team.is_coordinator(request.user, s.workspace):
+        try:
+            if warmup.claim(s): jobs.dispatch(jobs.warm_task, s.pk)
+        except Exception: pass
+    s.refresh_from_db(fields=["lobby"]); return JsonResponse(warmup.state(s))
 
 @login_required
 @require_POST

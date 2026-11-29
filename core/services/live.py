@@ -95,25 +95,31 @@ def mint(sess, only=None):
     ws = sess.workspace; panel = panel_of(sess); voices = voices_for(panel)
     if not sess.agenda: agents.build_agenda(sess, panel)
     keys = list(settings.LIVE_GEMINI_KEYS); first = next(_turn) % len(keys)
-    now = datetime.datetime.now(tz=datetime.timezone.utc); out = []
+    now = datetime.datetime.now(tz=datetime.timezone.utc); jobs_ = []
+    life = datetime.timedelta(minutes=max(30, int(ws.duration) + 20))   # long enough for a connection opened early in the lobby plus the whole interview
     for n, (iv, voice) in enumerate(zip(panel, voices)):
         if only is not None and iv.id != only: continue
         cfg = {"response_modalities": ["AUDIO"], "system_instruction": instruction(sess, iv),
-               "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": voice}}, "language_code": tsq.BCP47.get(agents.session_language(sess), "en-US")},   # the interview's language is fixed: without it the transcription auto-detects per fragment and printed English speech as Vietnamese or German
+               "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": voice}}, "language_code": tsq.BCP47.get(agents.session_language(sess), "en-US")},   # the interview's language is fixed: without it the transcription auto-detects
                "input_audio_transcription": {}, "output_audio_transcription": {},   # transcripts are for the interview record; the model itself hears the audio
                "session_resumption": {}, "context_window_compression": {"sliding_window": {}}, "tools": _tools([i for i in panel if i.id != iv.id])}
-        tok = None; err = None
+        jobs_.append((n, iv, voice, cfg))
+    def make(job):   # network only (no database), so every interviewer's token can be asked for at the same time
+        n, iv, voice, cfg = job; err = None
         for k in range(len(keys)):   # interviewer n starts on key n; if that key is out of quota or rejected the next one is tried
             try:
                 client = genai.Client(api_key=keys[(first + n + k) % len(keys)], http_options={"api_version": "v1alpha"})
                 tok = client.auth_tokens.create(config={
                     "uses": 4,   # the first connection plus a few reconnects
-                    "expire_time": now + datetime.timedelta(minutes=30), "new_session_expire_time": now + datetime.timedelta(minutes=2),
+                    "expire_time": now + life, "new_session_expire_time": now + datetime.timedelta(minutes=2),
                     "live_connect_constraints": {"model": settings.LIVE_MODEL, "config": cfg}, "http_options": {"api_version": "v1alpha"}})
-                break
+                return {"id": iv.id, "name": iv.name, "position": iv.position, "image": f"/static/{iv.image}", "voice": voice, "token": tok.name}
             except Exception as e: err = e
-        if tok is None: raise err
-        out.append({"id": iv.id, "name": iv.name, "position": iv.position, "image": f"/static/{iv.image}", "voice": voice, "token": tok.name})
+        raise err
+    if len(jobs_) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(len(jobs_)) as ex: out = list(ex.map(make, jobs_))
+    else: out = [make(j) for j in jobs_]
     lead = out[0] if out else None
     return {"voices": out, "token": lead["token"] if lead else "", "model": settings.LIVE_MODEL, "lead": lead, "voice": lead["voice"] if lead else "", "limit_s": int(ws.duration) * 60,
             "opening": "Begin the interview now."}

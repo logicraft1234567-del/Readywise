@@ -269,3 +269,13 @@ body.in-room .rm-live{height:100dvh;min-height:0}
 .dc-gate[hidden]{display:none}
 .wr-code{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;font-size:.85rem;color:var(--mut)}
 .wr-code b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.05rem;letter-spacing:.08em;color:var(--ink);padding:.2rem .6rem;border-radius:10px;border:1px solid var(--line);background:var(--bg,transparent)}
+
+/* the panel waits in the lobby: ready before you press Join */
+.pnl-head{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap;margin:0 0 .6rem}
+.pnl-state{display:inline-flex;align-items:center;gap:.45rem;font-size:.78rem;font-weight:600;color:var(--mut)}
+.pnl-state i{width:8px;height:8px;border-radius:50%;background:var(--warn,#d99a1c);animation:pnlPulse 1.1s ease-in-out infinite}
+.pnl-state.ok{color:var(--ok,#16a34a)}.pnl-state.ok i{background:var(--ok,#16a34a);animation:none}
+.pnl-pill{display:inline-block;margin-top:.3rem;font-style:normal;font-size:.7rem;font-weight:600;padding:.12rem .5rem;border-radius:999px;border:1px solid var(--line);color:var(--mut)}
+.pnl-pill.ok{color:var(--ok,#16a34a);border-color:currentColor}
+@keyframes pnlPulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.pnl-state i{animation:none}}

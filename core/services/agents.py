@@ -512,7 +512,7 @@ def close_text(text, lang="English", reason="finished"):
     if reason == "unprofessional": return kept if len(kept.split()) >= 8 else _CONDUCT_END
     return kept if len(kept.split()) >= 6 else _FAREWELL.get(lang, _FAREWELL["English"])
 
-def next_turn(sess, elapsed):
+def next_turn(sess, elapsed, _dry=False):
     """Returns (turn, interview_over, is_intro). Intro turns need no candidate answer before the next interviewer speaks."""
     ws = sess.workspace; panel = session_panel(sess); turns = list(sess.turns.order_by("id"))
     asked = [t for t in turns if t.role == "interviewer"]; p = profile_of(ws.user); lang = p.language or "English"; first = first_name_of(ws.user, p)
@@ -534,8 +534,13 @@ PANEL:\n{people}
 {name_rule(first)}
 Task: {"Greet the candidate" + (f" by first name ({first})" if first else "") + ", then say your name and your job title in one short sentence" + ("" if first else ", and ask what they would like to be called") + ". " if intro_i == 0 else "Introduce yourself in one short sentence: your first name and your job title only. "}{"Do not describe what you will assess and do not say what the interview is for; the candidate knows. " }{"Then ask your opening question as someone in your role would open this kind of interview in real life (for example: to introduce themselves and say why they are here, or for a visa officer the purpose of the trip). " if (last or solo) and (first or intro_i != 0) else ("Do not ask a question yet. " if not (last or solo) else "Your only question is how they would like to be addressed. ")}Speak in {lang}. Formal, calm, brief, no exclamation marks, no praise, no mention of practice or simulation. Max 40 words.
 Return JSON only: {{"text": str}}"""
-        text, _ = ai.call(prompt, json_mode=True, temperature=0.7, purpose="interview", max_tokens=300, effort="low"); d = ai.parse_json(text)
-        t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=strip_org(polish(d.get("text", "")), ws)[:700], topic="introductions", offset=int(elapsed))
+        warm = (sess.lobby or {}).get("warm") or {}
+        if intro_i == 0 and not _dry and warm.get("intro") and warm.get("speaker") == sp.id: itext = warm["intro"]   # written while the candidate was in the lobby (services/warmup.py)
+        else:
+            text, _ = ai.call(prompt, json_mode=True, temperature=0.7, purpose="interview", max_tokens=300, effort="low"); d = ai.parse_json(text)
+            itext = strip_org(polish(d.get("text", "")), ws)[:700]
+        if _dry: return itext
+        t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=itext, topic="introductions", offset=int(elapsed))
         return t, False, not last
     plan = build_plan(sess); declined = False
     if plan == "asked":   # the candidate was asked whether they want a short coding exercise: their next words are the answer (anything but a clear yes means no)

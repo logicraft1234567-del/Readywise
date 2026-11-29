@@ -329,6 +329,30 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!WR.go && !WR.closed) wrTimer = setInterval(pollLobby, 3000);
 });
 
+/* ---------- the panel gets ready while you are in setup or the lobby, so Join starts the interview at once ---------- */
+const WARM = { ready: false, p: null };
+function panelReady(ok) {
+  const st = $("panel-state"); if (st) { st.classList.toggle("ok", ok); st.lastChild.textContent = ok ? "Your panel is in the lobby and ready" : "Your panel is getting ready…"; }
+  document.querySelectorAll("[data-pill]").forEach(p => { p.classList.toggle("ok", ok); p.textContent = ok ? "In the lobby, ready" : "Preparing…"; });
+}
+function warmUp() {
+  if (typeof MATE !== "undefined" && MATE) return;   // a teammate's device only listens: the coordinator's room prepares the panel
+  WARM.p = new Promise(resolve => {
+    let n = 0;
+    const tick = async () => {
+      let d = null; try { d = await post(`/room/${SID}/warm/`, {}); } catch (e) { }
+      if ((d && (d.ready || d.state === "error")) || ++n > 80) {
+        WARM.ready = !!(d && d.ready); panelReady(WARM.ready);
+        if (WARM.ready && d.live && window.Live) Live.prewarm();   // the live voices connect now, silently, so they are in the room the moment you join
+        return resolve(WARM.ready);
+      }
+      setTimeout(tick, n < 4 ? 700 : 1500);
+    };
+    tick();
+  });
+}
+document.addEventListener("DOMContentLoaded", warmUp);
+
 async function begin() {
   enterRoom();   // first, while the click still counts as a user gesture (browsers only allow full screen from one)
   if (WR.team && WR.coord) {   // the server records who was ready and who was left out, and refuses to start a team interview any other way
@@ -336,6 +360,7 @@ async function begin() {
     catch (e) { document.body.classList.remove("in-room"); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (x) { } $("wr-msg").textContent = e.message; return; }
   }
   $("go").disabled = true; $("go").lastChild.textContent = "Joining…"; if ($("go-anyway")) $("go-anyway").hidden = true;
+  if (WARM.p && !WARM.ready) { $("go").lastChild.textContent = "Panel is getting ready…"; await Promise.race([WARM.p, sleep(20000)]); }   // normally done long before: the panel prepared while you were in the lobby
   if (!stream && !cap) await checkDevices();
   ALLOW_INT = $("allowint").checked && !!cap; AUTO = $("autosend").checked; PAUSE = +$("pause").value; wantRec = $("consent").checked && !!stream;
   $("setup").classList.add("hidden"); $("live").classList.remove("hidden"); buildStage(); setState("Your panel is joining…");
@@ -343,7 +368,9 @@ async function begin() {
   if (wantRec && window.MediaRecorder) { rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start(1000); }
   if ($("vconsent").checked && stream && stream.getVideoTracks().length) { const cv = document.createElement("canvas"), snap = () => { const v = $("me"); if (camOff || FRAMES.length >= 5 || !v.videoWidth) return; cv.width = 320; cv.height = Math.round(320 * v.videoHeight / v.videoWidth); cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); FRAMES.push(cv.toDataURL("image/jpeg", .6).split(",")[1]); }; setTimeout(snap, 8000); setInterval(snap, 40000); }
   if (cap) cap.close();  // the setup test window is done
-  rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: () => { t0 = Date.now(); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); } });
+  const goLive = () => { t0 = Date.now(); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); };
+  if (WARM.ready) goLive();   // the panel was already waiting in the lobby: no countdown, the interview starts at once
+  else rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: goLive });
 }
 /* ---------- closing the meeting: everyone leaves, then the AI works while an animation plays until the report is ready ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));

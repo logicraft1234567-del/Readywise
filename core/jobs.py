@@ -34,6 +34,12 @@ def plan_task(ws_id):
         team.split_tasks(Workspace.objects.get(pk=ws_id))
     except Exception: pass
 
+@shared_task
+def warm_task(sid):
+    """Gets the panel ready while the candidate is still in the lobby (see services/warmup.py)."""
+    from .services import warmup
+    warmup.run(sid)
+
 _PRE = {}   # session id -> (turn count, future): an evaluation started early, while the closing words are spoken
 
 def prefetch_evaluation(sid):
@@ -93,6 +99,7 @@ def dispatch(task, *args):
     if settings.CELERY_ENABLED:
         if task in (research_task, plan_task): Workspace.objects.filter(pk=args[0]).update(job_state="running", job_error="")
         task.delay(*args); return True
+    if task is warm_task and not settings.CELERY_ENABLED: _in_thread(task, args); return True   # never makes the page wait
     if task is research_task and getattr(settings, "RESEARCH_IN_THREAD", True):
         Workspace.objects.filter(pk=args[0]).update(job_state="running", job_error="", job_progress={}); _in_thread(task, args); return True
     if task is finalize_task and getattr(settings, "FINISH_IN_THREAD", True): _in_thread(task, args); return True   # the evaluation runs in the background: Finish answers at once and the room page polls until the report is ready

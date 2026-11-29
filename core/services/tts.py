@@ -54,10 +54,15 @@ def _one(c, voice):
     return wav
 
 def synth_part(text, voice, i):
-    """One piece of the reply as WAV, and how many pieces there are."""
+    """One piece of the reply as WAV, and how many pieces there are. Pieces are kept for a few minutes: the opening line is made while the candidate is still in the lobby."""
+    from django.core.cache import cache
+    import hashlib
     ps = parts(text)
     if not ps or i >= len(ps): raise ai.AIError("There is no such part of this reply.")
-    return _one(ps[i], voice), len(ps)
+    key = "tts:" + hashlib.sha1(f"{voice_for(voice)}|{i}|{ps[i]}".encode()).hexdigest()
+    wav = cache.get(key)
+    if wav is None: wav = _one(ps[i], voice); cache.set(key, wav, 900)
+    return wav, len(ps)
 
 def synth(text, voice, style=""):
     ps = parts(text)

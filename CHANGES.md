@@ -1,3 +1,20 @@
+# Faster: research, panel pick, and the panel is ready in the lobby (solo and team)
+
+## The panel waits in the lobby, ready before you press Join
+- The moment the room page opens (solo, or the coordinator of a team), the server prepares the slow part of starting an interview in the background (`services/warmup.py`, `jobs.warm_task`): the panel's private briefing (agenda), the first interviewer's opening line, and that line's voice audio (kept in the cache, `tts.synth_part`). The room shows "Your panel is in the lobby and ready" on the panel list as soon as it is done.
+- **Live voice (solo):** as soon as the panel is ready, the browser also connects every live interviewer silently (`Live.prewarm`): tokens are requested for the whole panel at the same time and the connections are opened while you are still checking your camera. Joining reuses them, so the interviewers are in the room at once. Being connected early does **not** start the interview clock. If a connection went stale or was dropped, the normal start runs instead.
+- **Standard voice (team, or when live is off):** the opening line is already written and its voice already made, so the first question plays at once.
+- **No 3-2-1 countdown** when the panel is already ready. If it is not ready yet, Join waits for it (up to 20 s) and then starts.
+- A failed preparation never blocks anything: the normal, slower start runs.
+
+## Research and panel pick
+- **Panel pick is instant.** The research ends by choosing the panel with the rules (the old fallback), and the AI improves that choice a few seconds later in the background (`panelplan.refine_later`; it never changes the panel of an interview that is already open). The "Re-assign panel" button works the same way.
+- Research: interview videos are read and summarised at the same time instead of one after the other (`ai.snapshot/adopt` hand the key and time budget to the worker threads), the per-step time budgets are shorter (30 s / 42 s instead of 40 s / 60 s) and a rate-limit pause is 3 s instead of 8 s.
+
+## Notes
+- The timings were not measured here (no AI keys in the test environment): the gains come from doing the work earlier and at the same time. The audio cache is per server process; with several workers a cache miss just means the voice is made when needed, as before.
+- New `tests/test_warmup.py` (10 tests). No existing test changed; the failures in the suite are the same ones that fail on the uploaded folder.
+
 # Team interview rebuilt: coordinator-only controls, room ID, locked-in times, camera check, no rescheduling, group chat
 
 ## Only the coordinator runs things
