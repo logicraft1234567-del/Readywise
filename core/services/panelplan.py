@@ -86,22 +86,6 @@ Shape: {{"interviewer_ids": [int], "difficulty": "standard|advanced|expert", "ra
         except ai.AIError: pass
     _apply(ws, base, diff, note, "default" if not ws.research else "research", extra)
 
-def refine_later(ws_id):
-    """The panel is already set (by rules) the moment the research ends. This lets the AI improve the choice in the background, a few seconds later, so nobody waits for it.
-    It never changes the panel of an interview that is open: the briefing and the voices were prepared for the panel that was there."""
-    import threading
-    def go():
-        from django.db import connection
-        from ..models import Workspace
-        try:
-            ws = Workspace.objects.get(pk=ws_id)
-            if ws.sessions.filter(status="open").exists(): return
-            with ai.budget(25): allocate(ws, use_ai=True)
-        except Exception: pass   # the rule-based panel stays
-        finally: connection.close()
-    from django.conf import settings
-    threading.Thread(target=go, daemon=True).start()
-
 def choose_mode(ws):
     n = ws.sessions.filter(status="done").count(); mem = [m.score for m in MemoryItem.objects.filter(user=ws.user)]; avg = sum(mem) / len(mem) if mem else None
     size = ws.panel.count(); lv = LEVELS.index(ws.difficulty if ws.difficulty in LEVELS else "standard")

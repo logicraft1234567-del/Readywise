@@ -86,7 +86,6 @@ class Session(models.Model):
     agenda = models.JSONField(default=list, blank=True)     # the panel's shared plan: who covers which area, in what order, how many attempts were made
     assessment = models.JSONField(default=dict, blank=True)  # the private assessment record: role rubric, evidence per competency, objectives done, a short log per answer (never shown to the candidate)
     board = models.JSONField(default=dict, blank=True)      # what the panel has learned so far: claims, gaps, contradictions (shared by all interviewers)
-    lobby = models.JSONField(default=dict, blank=True)      # the team waiting room: {"ready": {"<user id>": "<time>"}, "go": true once the coordinator starts (with everyone, or without the ones who are not ready)}
 
 class Turn(models.Model):
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="turns")
@@ -136,30 +135,3 @@ class TimeSlot(models.Model):
     starts = models.DateTimeField(); proposed_by = models.ForeignKey(User, on_delete=models.CASCADE)
     votes = models.JSONField(default=dict, blank=True)   # {"<user id>": "yes" | "no"}
     chosen = models.BooleanField(default=False); created = models.DateTimeField(auto_now_add=True)
-    state = models.CharField(max_length=10, default="open")   # open (people are answering) / cancelled (more busy than free) / proceed (going ahead) / replaced (a newer time took over)
-    alts = models.JSONField(default=dict, blank=True)         # {"<user id>": ["<ISO time they are free>", ...]}: when each person says they are free instead
-    countdown_from = models.DateTimeField(null=True, blank=True)   # when the countdown to this time began (someone said they are free)
-    rung = models.JSONField(default=list, blank=True)         # user ids who already heard the alarm for this time
-    ai = models.BooleanField(default=False)                   # this time was picked by the AI after another one was cancelled
-    note = models.TextField(blank=True)                       # why it was cancelled, or why the AI picked this time
-    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
-    room_code = models.CharField(max_length=14, blank=True, default="", db_index=True)   # the room ID, made the moment the time is confirmed and sent to every member; anyone on the team can join with it
-
-
-class NoteClear(models.Model):
-    """A notification the person cleared from the bell. `sig` is the notification's key plus a fingerprint of its text, so if the text changes (a task moved again, the count changed) it shows once more."""
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="cleared_notes")
-    sig = models.CharField(max_length=190)
-    created = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        unique_together = ("user", "sig")
-
-
-class TeamMessage(models.Model):
-    """The team's group chat (one per workspace). `kind` is "msg" for something a person wrote and "sys" for a note the schedule posts itself (a time was proposed, confirmed, cancelled; the room ID)."""
-    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="chat")
-    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="team_messages")
-    text = models.TextField(); kind = models.CharField(max_length=4, default="msg")
-    created = models.DateTimeField(auto_now_add=True)
-    class Meta: ordering = ["id"]

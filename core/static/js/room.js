@@ -25,7 +25,7 @@ async function checkDevices() {
     stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }, audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); row("chk-cam", "bad", "Camera unavailable. You can still interview with your microphone."); }
-    catch (e2) { stream = null; row("chk-mic", "bad", "Microphone blocked: you can still answer by typing. Allow the microphone in your browser's address bar to speak."); row("chk-cam", "bad", "Camera and microphone blocked."); deviceResult(false, false); return; }
+    catch (e2) { stream = null; row("chk-mic", "bad", "Microphone blocked: you can still answer by typing. Allow the microphone in your browser's address bar to speak."); row("chk-cam", "bad", "Camera and microphone blocked."); return; }
   }
   if (stream.getVideoTracks().length) {
     $("pre").srcObject = stream; const s = stream.getVideoTracks()[0].getSettings(), w = s.width || 0;
@@ -42,7 +42,6 @@ async function checkDevices() {
   });
   cap.open("answer", 1400); row("chk-mic", "ok", "Microphone: connected");
   row("chk-stt", "", "Speech to text: say a few words to test it");
-  deviceResult(!!stream.getVideoTracks().length, true);
 }
 async function testSTT(blob) {
   row("chk-stt", "", "Speech to text: transcribing…");
@@ -98,12 +97,13 @@ function buildStage() {
    On a phone (a narrow or short screen) the same rule shrinks the squares until everyone is visible at once; the name plates simplify when a square gets small. */
 function layoutSquares() {
   const a = document.querySelector(".rm-arena"); if (!a) return; const host = a.parentElement, cs = getComputedStyle(host);
+  const phone = innerWidth <= 700 || (innerHeight <= 500 && innerWidth <= 950);   // a phone, portrait or landscape
   const n = PANEL.length + 1, gap = innerWidth <= 900 ? 8 : 12, W = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = a.clientHeight; if (W <= 0 || !H) return;
-  let best = 0, cols = Math.min(2, n); const phone = innerWidth <= 900;
-  for (let c = 1; c <= Math.min(2, n); c++) { const r = Math.ceil(n / c), s = Math.min((W - gap * (c - 1)) / c, (H - gap * (r - 1)) / r); if (s > best + 1) { best = s; cols = c; } }   // at most 2 columns
-  if (phone && n > 1) { cols = Math.min(2, n); const r = Math.ceil(n / cols); best = Math.min((W - gap * (cols - 1)) / cols, (H - gap * (r - 1)) / r); }
-      const sq = Math.max(56, Math.floor(Math.min(best * (phone ? .9 : 1), 900)));
-  a.style.setProperty("--sq", sq + "px"); a.style.setProperty("--cols", cols); a.dataset.size = sq < 120 ? "xs" : sq < 200 ? "s" : "l";   // the grid is exactly as wide as its columns, so the squares form clean rows
+  const CAP = phone ? 132 : 900;   // on a phone the squares stay small so the controls and every person fit on one screen
+  let best = 0, cols = Math.min(2, n);
+  for (let c = 1; c <= Math.min(2, n); c++) { const r = Math.ceil(n / c), s = Math.min(CAP, (W - gap * (c - 1)) / c, (H - gap * (r - 1)) / r); if (phone ? s >= best - 1 : s > best + 1) { best = s; cols = c; } }   // at most 2 columns; on a phone a tie goes to more columns (side by side)
+  const sq = Math.max(phone ? 64 : 56, Math.floor(phone ? best * .94 : Math.min(best, 900)));
+  a.style.setProperty("--sq", sq + "px"); a.style.setProperty("--cols", cols); a.dataset.size = sq < (phone ? 140 : 120) ? "xs" : sq < 190 ? "s" : "l";   // the grid is exactly as wide as its columns, so the squares form clean rows
 }
 window.addEventListener("resize", layoutSquares);
 if (window.ResizeObserver) { const _a = document.querySelector(".rm-arena"); if (_a) { new ResizeObserver(layoutSquares).observe(_a); new ResizeObserver(layoutSquares).observe(_a.parentElement); } }
@@ -153,18 +153,16 @@ async function playVoice(p, body, text, fin) {
 function stopSpeech() { token++; try { speechSynthesis.cancel(); } catch (e) { } if (speechAudio) { try { speechAudio.pause(); } catch (e) { } speechAudio = null; } document.querySelectorAll(".rm-tile").forEach(t => t.classList.remove("talking")); }
 
 /* ---------- the conversation ---------- */
-async function next(answer, tag, rid) {
-  if (MATE) return mateNext(answer, tag);   // a teammate's device: the answer goes to the coordinator's room (team-room.js)
+async function next(answer, tag) {
   phase = "thinking"; setState("The panel is thinking…"); setSpeaker(null); $("send").disabled = true; $("pip").classList.remove("talking"); $("mestate").textContent = "Ready";
   try {
-    const d = await post(`/room/${SID}/turn/`, { answer, tag, remote_id: rid, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined }); if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d); if (d.floor) onFloor(d.floor);
+    const d = await post(`/room/${SID}/turn/`, { answer, tag, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined }); if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d);
     logMsg(d.speaker.name + ", " + d.speaker.position, d.text, "i"); caption(d.text); setSpeaker(d.speaker.id); setState(d.speaker.name + " is speaking" + (ALLOW_INT && cap ? " (start talking to interrupt)" : ""));
     if (d.challenge) openBench(d.challenge);
     playVoice(d.speaker, { turn_id: d.turn_id }, d.text, () => { setSpeaker(null); if (d.end) { setState(d.reason === "unprofessional" ? "The interviewer is ending the interview…" : "The panel is closing the meeting…"); setTimeout(() => finish(false, d.reason), 900); return; } if (d.intro) { next(null); return; } startAnswer(); });
   } catch (e) { toast(e.message, true); phase = "error"; retryNext = true; $("send").disabled = false; setState("Something failed. Press Done answering to retry."); }
 }
 function startAnswer(fromBarge) {
-  if (hostRemote()) return;   // somebody else on the team has the floor: this room waits for their answer
   phase = "answering"; answerStart = Date.now(); $("send").disabled = false; setSpeaker(null); setState("Your turn. Speak, the panel is listening."); $("typed").value = ""; $("live-text").textContent = "";
   if (cap && !muted) { if (fromBarge) cap.promote(AUTO && !BENCH ? PAUSE : 6e8); else cap.open("answer", AUTO && !BENCH ? PAUSE : 6e8); }
   else { setState("Type your answer below."); $("typebox").classList.add("show"); $("typed").focus(); }
@@ -176,7 +174,6 @@ function bargeIn(manual) {
   startAnswer(!manual); setState("You have the floor."); if (manual && !cap) toast("Type your answer, then press Send.");
 }
 async function doneAnswering() {
-  if (phase === "remote") { takeFloorBack(); return; }   // while a teammate answers, this button takes the floor back
   if (phase === "error" && retryNext) { next(null); return; }
   if (phase !== "answering") return; clearInterval(answerTimer); $("limitbox").textContent = "";
   const typedText = $("typed").value.trim(); if (typedText) { sendTyped(); return; }
@@ -276,91 +273,9 @@ function enterRoom() {   // the interview takes the whole screen: only the panel
   document.body.classList.add("in-room");
   try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => { }); } catch (e) { }
 }
-/* ---------- step 1 of a team interview: the camera and microphone check. The lobby only opens after it ---------- */
-let DEV = null;
-function deviceResult(cam, mic) {
-  DEV = { cam, mic }; const b = $("dc-continue"); if (!b || !WR.team || WR.me_checked) return;
-  const m = $("dc-msg"), t = $("dc-continue-t");
-  if (cam && mic) { m.textContent = "Camera and microphone work. You can go to the lobby."; t.textContent = "Continue to the lobby"; }
-  else if (mic) { m.textContent = "No camera found, but your microphone works. You can join without a camera, or fix it and check again."; t.textContent = "Continue without a camera"; }
-  else { m.textContent = "Your microphone is blocked. You can type your answers, or allow it in the address bar and check again."; t.textContent = "Continue and type my answers"; }
-  b.hidden = false;
-}
-function showLobbyStep() {
-  const g = $("dc-gate"), w = $("wr"); if (g) g.hidden = true; if (w) w.hidden = false;
-  $("dc-s1") && ($("dc-s1").className = "done"); $("dc-s2") && ($("dc-s2").className = "on");
-  if (WR.coord) { $("go") && ($("go").hidden = false); const any = $("go-anyway"); if (any) any.hidden = !!WR.all_ready; }
-  icons();
-}
-async function continueToLobby() {
-  const b = $("dc-continue"); if (!DEV) return; b.disabled = true;
-  try { WR = await post(`/room/${SID}/lobby/check/`, { cam: DEV.cam, mic: DEV.mic }); showLobbyStep(); drawLobby(WR); if (!WR.go && !WR.closed && !wrTimer) wrTimer = setInterval(pollLobby, 3000); }
-  catch (e) { $("dc-msg").textContent = e.message; b.disabled = false; }
-}
-/* ---------- team waiting room: nobody starts until the team is ready, and the coordinator can carry on without the ones who are not ---------- */
-let joiningMate = false, WR = (typeof LOBBY0 !== "undefined" && LOBBY0) || { team: false }, wrTimer = null;
-function drawLobby(st) {
-  WR = st; const box = $("wr"); if (!box) return;
-  $("wr-who").innerHTML = st.people.map(p => `<li class="${p.ready ? "ok" : ""}"><i class="dot"></i><span>${esc(p.name)}${p.me ? " (you)" : ""}</span><small>${p.role === "Coordinator" ? "Coordinator" : p.skipped ? "Left out" : p.ready ? "Ready" : "Not ready yet"}</small></li>`).join("");
-  const msg = $("wr-msg"), ready = $("wr-ready"), unready = $("wr-unready");
-  if (!st.me_checked) return;   // step 1 (camera check) comes first: the lobby stays closed until it has passed
-  if (st.coord) {
-    $("go").disabled = !st.all_ready; const any = $("go-anyway"); if (any) any.hidden = st.all_ready;
-    msg.textContent = st.all_ready ? "Everyone is ready. You can join the interview." : `Waiting for ${st.waiting.join(", ")} (${st.ready} of ${st.total} ready). You can wait, or continue without them.`;
-  } else if (st.go) {
-    ready.hidden = unready.hidden = true;
-    if (st.closed) { ready.hidden = true; msg.textContent = "The interview has ended. The report will be in the workspace."; stopLobby(); }
-    else if (!st.me_ready) { ready.hidden = false; ready.textContent = "Join the interview now"; msg.textContent = "The interview is already in progress, and you can still join. Check your microphone first if you like."; }   // left out, or late: coming in is allowed at any time
-    else if (!MATE && !joiningMate) { joiningMate = true; msg.textContent = "Joining the interview…"; Promise.resolve(stream ? null : checkDevices()).catch(() => { }).then(mateBegin); }   // team-room.js: this device joins (after a refresh too)
-  } else {
-    ready.hidden = st.me_ready; unready.hidden = !st.me_ready;
-    msg.textContent = st.me_ready ? "You are ready. Waiting for the coordinator to start." : "Say when you are ready. The interview starts when everyone is ready.";
-  }
-}
-async function pollLobby() { if (document.hidden) return; try { const r = await fetch(`/room/${SID}/lobby/`, { headers: { Accept: "application/json" } }); if (r.ok) drawLobby(await r.json()); } catch (e) { } }
-function stopLobby() { if (wrTimer) { clearInterval(wrTimer); wrTimer = null; } }
-async function setReady(on) { const b = $(on ? "wr-ready" : "wr-unready"); b.disabled = true; if (on) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) { } } /* the click lets this device play the panel later */ try { const fd = new FormData(); fd.append("ready", on ? "1" : "0"); drawLobby(await post(`/room/${SID}/lobby/ready/`, fd, true)); } catch (e) { $("wr-msg").textContent = e.message; } b.disabled = false; }
-function continueWithout() { const names = (WR.waiting || []).join(", "); if (confirm(`Start the interview without ${names || "the people who are not ready"}?`)) begin(); }
-document.addEventListener("DOMContentLoaded", () => {
-  if (!WR.team || !$("wr")) return; drawLobby(WR);
-  $("dc-continue") && ($("dc-continue").onclick = continueToLobby);
-  $("wr-copy") && ($("wr-copy").onclick = () => { const c = $("wr-code").textContent; (navigator.clipboard ? navigator.clipboard.writeText(c) : Promise.reject()).then(() => toast("Room ID copied."), () => toast("Room ID: " + c)); });
-  $("wr-ready") && ($("wr-ready").onclick = () => setReady(true)); $("wr-unready") && ($("wr-unready").onclick = () => setReady(false));
-  if (!WR.go && !WR.closed) wrTimer = setInterval(pollLobby, 3000);
-});
-
-/* ---------- the panel gets ready while you are in setup or the lobby, so Join starts the interview at once ---------- */
-const WARM = { ready: false, p: null };
-function panelReady(ok) {
-  const st = $("panel-state"); if (st) { st.classList.toggle("ok", ok); st.lastChild.textContent = ok ? "Your panel is in the lobby and ready" : "Your panel is getting ready…"; }
-  document.querySelectorAll("[data-pill]").forEach(p => { p.classList.toggle("ok", ok); p.textContent = ok ? "In the lobby, ready" : "Preparing…"; });
-}
-function warmUp() {
-  if (typeof MATE !== "undefined" && MATE) return;   // a teammate's device only listens: the coordinator's room prepares the panel
-  WARM.p = new Promise(resolve => {
-    let n = 0;
-    const tick = async () => {
-      let d = null; try { d = await post(`/room/${SID}/warm/`, {}); } catch (e) { }
-      if ((d && (d.ready || d.state === "error")) || ++n > 80) {
-        WARM.ready = !!(d && d.ready); panelReady(WARM.ready);
-        if (WARM.ready && d.live && window.Live) Live.prewarm();   // the live voices connect now, silently, so they are in the room the moment you join
-        return resolve(WARM.ready);
-      }
-      setTimeout(tick, n < 4 ? 700 : 1500);
-    };
-    tick();
-  });
-}
-document.addEventListener("DOMContentLoaded", warmUp);
-
 async function begin() {
   enterRoom();   // first, while the click still counts as a user gesture (browsers only allow full screen from one)
-  if (WR.team && WR.coord) {   // the server records who was ready and who was left out, and refuses to start a team interview any other way
-    try { WR = await post(`/room/${SID}/lobby/go/`, {}); stopLobby(); drawFloor(); startHostRefresh(); }
-    catch (e) { document.body.classList.remove("in-room"); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (x) { } $("wr-msg").textContent = e.message; return; }
-  }
-  $("go").disabled = true; $("go").lastChild.textContent = "Joining…"; if ($("go-anyway")) $("go-anyway").hidden = true;
-  if (WARM.p && !WARM.ready) { $("go").lastChild.textContent = "Panel is getting ready…"; await Promise.race([WARM.p, sleep(20000)]); }   // normally done long before: the panel prepared while you were in the lobby
+  $("go").disabled = true; $("go").lastChild.textContent = "Joining…";
   if (!stream && !cap) await checkDevices();
   ALLOW_INT = $("allowint").checked && !!cap; AUTO = $("autosend").checked; PAUSE = +$("pause").value; wantRec = $("consent").checked && !!stream;
   $("setup").classList.add("hidden"); $("live").classList.remove("hidden"); buildStage(); setState("Your panel is joining…");
@@ -368,9 +283,7 @@ async function begin() {
   if (wantRec && window.MediaRecorder) { rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start(1000); }
   if ($("vconsent").checked && stream && stream.getVideoTracks().length) { const cv = document.createElement("canvas"), snap = () => { const v = $("me"); if (camOff || FRAMES.length >= 5 || !v.videoWidth) return; cv.width = 320; cv.height = Math.round(320 * v.videoHeight / v.videoWidth); cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); FRAMES.push(cv.toDataURL("image/jpeg", .6).split(",")[1]); }; setTimeout(snap, 8000); setInterval(snap, 40000); }
   if (cap) cap.close();  // the setup test window is done
-  const goLive = () => { t0 = Date.now(); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); };
-  if (WARM.ready) goLive();   // the panel was already waiting in the lobby: no countdown, the interview starts at once
-  else rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: goLive });
+  rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: () => { t0 = Date.now(); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); } });
 }
 /* ---------- closing the meeting: everyone leaves, then the AI works while an animation plays until the report is ready ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -236,34 +236,14 @@ const Live = (() => {
   }
 
   /* ---------- public ---------- */
-  /* The live voices connect while the candidate is still in the lobby (nothing is said and the interview clock does not start). Join then reuses these connections. */
-  let warm = null;
-  api.prewarm = function () {
-    const box = $("liveconsent"); if (warm || api.active || !box || !box.checked) return;
-    warm = (async () => {
-      const m = await post(`/room/${SID}/live/token/`, { warm: true }); const list = m.voices && m.voices.length ? m.voices : [Object.assign({}, m.lead, { token: m.token })];
-      const vs = list.map(x => Object.assign({ spoke: 0, ws: null, handle: null, stale: false }, x)); meta = m;   // connect() reads the model name from meta
-      const res = await Promise.allSettled(vs.map(v => connect(v, false)));
-      return { meta: m, voices: vs, res, at: Date.now() };
-    })().catch(() => null);
-  };
-  async function takeWarm() {   // the early connections, if they are still good; otherwise they are dropped and the normal start runs
-    if (!warm) return null; const w = await warm; warm = null; if (!w) return null;
-    const ok = w.res[0].status === "fulfilled" && w.voices[0].ws && w.voices[0].ws.readyState === 1 && Date.now() - w.at < 9 * 60 * 1000;
-    if (ok) return w;
-    w.voices.forEach(v => { if (v.ws) { v.ws.onclose = null; try { v.ws.close(); } catch (e) { } v.ws = null; } }); return null;
-  }
   api.tryStart = async function () {
     const box = $("liveconsent"); if (!box || !box.checked) return false;
     if (!stream || !stream.getAudioTracks().length) { toast("The live voice needs your microphone. Using the standard interview."); return false; }
     try {
-      const w = await takeWarm(); let res;
-      if (w) { meta = w.meta; voices = w.voices; res = w.res; startOut(); await startMic(); }   // already connected in the lobby: the interviewers are in the room at once
-      else {
-        meta = await post(`/room/${SID}/live/token/`, {}); const list = meta.voices && meta.voices.length ? meta.voices : [Object.assign({}, meta.lead, { token: meta.token })];
-        voices = list.map(x => Object.assign({ spoke: 0, ws: null, handle: null, stale: false }, x));
-        startOut(); const mic_ = startMic(); res = await Promise.allSettled(voices.map(v => connect(v, false))); await mic_;   // the microphone and the connections are set up at the same time
-      }
+      meta = await post(`/room/${SID}/live/token/`, {}); const list = meta.voices && meta.voices.length ? meta.voices : [Object.assign({}, meta.lead, { token: meta.token })];
+      voices = list.map(x => Object.assign({ spoke: 0, ws: null, handle: null, stale: false }, x));
+      startOut(); await startMic();
+      const res = await Promise.allSettled(voices.map(v => connect(v, false)));
       if (res[0].status === "rejected") throw res[0].reason;   // the lead must be there; a colleague who cannot join is simply left out
       voices = voices.filter((v, i) => res[i].status === "fulfilled"); active = voices[0];
       const keep = voices.map(v => PANEL.find(p => p.id === v.id) || Object.assign({ gender: "m" }, v)); PANEL.length = 0; keep.forEach(p => PANEL.push(p)); buildStage(); layoutSquares();

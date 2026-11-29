@@ -47,13 +47,13 @@ def plan_block(sess, iv, panel):
 
 def begin_rule(iv, panel, first):
     name = (' by first name (' + first + ')') if first else ''
-    if len(panel) == 1: return f"- The first message you receive tells you to begin. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation){" and ask how they would like to be addressed" if not first else ""}, and ask your first question. Do not describe what you will do."
-    if iv.id == panel[0].id: return (f"- The first message you receive tells you to begin, and you open the interview as the lead. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation), introduce each colleague by first name and job title only in one short sentence each (they will speak soon), "
+    if len(panel) == 1: return f"- The first message you receive tells you to begin. Greet the candidate{name}, say who you are and your role in one short sentence, and ask your first question. Do not describe what you will do."
+    if iv.id == panel[0].id: return (f"- The first message you receive tells you to begin, and you open the interview as the lead. Greet the candidate{name}, say who you are and your role in one short sentence, introduce each colleague by name and role in one short sentence each (they will speak soon), "
                                      "then ask your first question from your areas. Do not describe what you will do.")
-    return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say only your first name and your job title in ONE short sentence (never the company or organisation), then react to the candidate's last answer and ask your first question."
+    return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say who you are and your role in ONE short sentence, then react to the candidate's last answer and ask your first question."
 
 def instruction(sess, iv=None):
-    ws = sess.workspace; panel = panel_of(sess); iv = iv or panel[0]; solo = len(panel) == 1; p = agents.profile_of(ws.user); lang = agents.session_language(sess); first = agents.first_name_of(ws.user, p)
+    ws = sess.workspace; panel = panel_of(sess); iv = iv or panel[0]; solo = len(panel) == 1; p = agents.profile_of(ws.user); lang = agents.session_language(sess); first = (p.full_name or "").split(" ")[0]
     if not sess.agenda: agents.build_agenda(sess, panel)   # the whole panel shares one plan; each interviewer owns some areas
     style = {"friendly": "warm and encouraging, gives the candidate room", "strict": "formal, exacting and brisk", "balanced": "professional and even-handed"}.get(p.style, "professional")
     return f"""You are {iv.name}, {iv.position}, running a REAL live voice interview. You are speaking out loud with the candidate over a video call.
@@ -66,8 +66,6 @@ INTERVIEW BRIEF: {agents._brief(ws, 1400)}
 {agents.past_context(sess, 14)}INTERVIEW TYPE GUIDE: {agents.kinds.profile(ws.kind)['guide']}
 DIFFICULTY (set by the system): {ws.difficulty}. The candidate prefers a {style} interviewer. Never be abusive or humiliating. Conduct the whole interview in {lang}. The candidate speaks {lang} for the whole interview: understand and transcribe their speech as {lang} only, and if a sound is unclear ask them to repeat it rather than guessing words in another language.
 {agents.CONDUCT}
-{agents.INTRO_RULE}
-{agents.name_rule(first)}
 HOW TO SPEAK ON THE CALL:
 - You hear the candidate's real voice directly. Respond to what they actually said, with something concrete from it (a claim, number, tool, decision or gap). If you could not make out the words, say so briefly and ask them to repeat; never guess.
 - Speak like a person: one to three short sentences per turn, then stop and listen. Ask exactly ONE question at a time. No lists, no headings, no stage directions, no reading out plans or scores.
@@ -95,31 +93,25 @@ def mint(sess, only=None):
     ws = sess.workspace; panel = panel_of(sess); voices = voices_for(panel)
     if not sess.agenda: agents.build_agenda(sess, panel)
     keys = list(settings.LIVE_GEMINI_KEYS); first = next(_turn) % len(keys)
-    now = datetime.datetime.now(tz=datetime.timezone.utc); jobs_ = []
-    life = datetime.timedelta(minutes=max(30, int(ws.duration) + 20))   # long enough for a connection opened early in the lobby plus the whole interview
+    now = datetime.datetime.now(tz=datetime.timezone.utc); out = []
     for n, (iv, voice) in enumerate(zip(panel, voices)):
         if only is not None and iv.id != only: continue
         cfg = {"response_modalities": ["AUDIO"], "system_instruction": instruction(sess, iv),
-               "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": voice}}, "language_code": tsq.BCP47.get(agents.session_language(sess), "en-US")},   # the interview's language is fixed: without it the transcription auto-detects
+               "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": voice}}, "language_code": tsq.BCP47.get(agents.session_language(sess), "en-US")},   # the interview's language is fixed: without it the transcription auto-detects per fragment and printed English speech as Vietnamese or German
                "input_audio_transcription": {}, "output_audio_transcription": {},   # transcripts are for the interview record; the model itself hears the audio
                "session_resumption": {}, "context_window_compression": {"sliding_window": {}}, "tools": _tools([i for i in panel if i.id != iv.id])}
-        jobs_.append((n, iv, voice, cfg))
-    def make(job):   # network only (no database), so every interviewer's token can be asked for at the same time
-        n, iv, voice, cfg = job; err = None
+        tok = None; err = None
         for k in range(len(keys)):   # interviewer n starts on key n; if that key is out of quota or rejected the next one is tried
             try:
                 client = genai.Client(api_key=keys[(first + n + k) % len(keys)], http_options={"api_version": "v1alpha"})
                 tok = client.auth_tokens.create(config={
                     "uses": 4,   # the first connection plus a few reconnects
-                    "expire_time": now + life, "new_session_expire_time": now + datetime.timedelta(minutes=2),
+                    "expire_time": now + datetime.timedelta(minutes=30), "new_session_expire_time": now + datetime.timedelta(minutes=2),
                     "live_connect_constraints": {"model": settings.LIVE_MODEL, "config": cfg}, "http_options": {"api_version": "v1alpha"}})
-                return {"id": iv.id, "name": iv.name, "position": iv.position, "image": f"/static/{iv.image}", "voice": voice, "token": tok.name}
+                break
             except Exception as e: err = e
-        raise err
-    if len(jobs_) > 1:
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(len(jobs_)) as ex: out = list(ex.map(make, jobs_))
-    else: out = [make(j) for j in jobs_]
+        if tok is None: raise err
+        out.append({"id": iv.id, "name": iv.name, "position": iv.position, "image": f"/static/{iv.image}", "voice": voice, "token": tok.name})
     lead = out[0] if out else None
     return {"voices": out, "token": lead["token"] if lead else "", "model": settings.LIVE_MODEL, "lead": lead, "voice": lead["voice"] if lead else "", "limit_s": int(ws.duration) * 60,
             "opening": "Begin the interview now."}

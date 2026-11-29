@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import *
-from .services import team, agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, lobby, schedule, warmup
+from .services import team, agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live
 from .services import transcript as tsq, findings as fnd
 from . import jobs
 
@@ -326,8 +326,7 @@ def workspace(request, pk):
     jdata = {"ws": ws.pk, "next": nxt, "done": [j["id"] for j in journey if j["done"]], "order": [j["id"] for j in journey], "labels": {j["id"]: j["label"] for j in journey},
              "has_tasks": bool(tasks), "researched": researched, "plan_url": f"/w/{ws.pk}/plan/", "panel": [i.name for i in ws.panel.all()]}
     left = (ws.date - date.today()).days if ws.date and not ws.general else None
-    sched = schedule.status(ws)
-    return render(request, "core/workspace.html", {"live": _live_slot(ws, request.user), "sched": sched, "locked": sched["passed"], "team_ws": lobby.is_team(ws), "is_coord": team.is_coordinator(request.user, ws), "team_n": team.size(ws), "team_kind": True, "doc_list": agents.doc_checklist(ws), "needs_size": bool((ws.allocation or {}).get("needs_choice")), "ws": ws, "r": ws.research or {}, "findings": ws.findings.all(), "panel": ws.panel.all(), "mode": mode, "mode_why": mode_why, "kind_label": pf["label"],
+    return render(request, "core/workspace.html", {"is_coord": team.is_coordinator(request.user, ws), "team_n": team.size(ws), "team_kind": True, "doc_list": agents.doc_checklist(ws), "needs_size": bool((ws.allocation or {}).get("needs_choice")), "ws": ws, "r": ws.research or {}, "findings": ws.findings.all(), "panel": ws.panel.all(), "mode": mode, "mode_why": mode_why, "kind_label": pf["label"],
         "journey": journey, "journey_next": nxt, "jdata": jdata, "days_left": left, "tasks": tasks, "plan": [planner.card(t, ws, date.today()) for t in tasks], "ready": ready, "sessions": sessions, "today": date.today(),
         "rs_ui": {"kind": ws.kind, "title": pf["anim"]["title"], "sig": pf["anim"]["sig"], "colors": pf["anim"]["c"], "speed": pf["anim"]["speed"], "steps": kinds.research_steps(ws.kind), "name": ws.company or ws.title,
                   "job": f"/w/{ws.pk}/job/", "run": f"/w/{ws.pk}/research/", "running": ws.job_state == "running"}, "plan_steps": kinds.research_steps(ws.kind)[:-2]})
@@ -358,9 +357,7 @@ def do_allocate(request, pk):
     try: size = int(json.loads(request.body or b"{}").get("size") or 0) or None
     except (ValueError, TypeError, AttributeError): size = None
     if size and not panelplan.research_size(ws): ws.allocation = dict(ws.allocation or {}, chosen=max(1, min(3, size))); ws.save(update_fields=["allocation"])   # the candidate only chooses when the research could not tell
-    panelplan.allocate(ws, use_ai=False, size=size if not panelplan.research_size(ws) else None)   # at once, by rules
-    if ws.research: panelplan.refine_later(ws.pk)   # then the AI improves the pick in the background
-    return JsonResponse({"ok": True, "size": ws.panel.count()})
+    panelplan.allocate(ws, use_ai=bool(ws.research), size=size if not panelplan.research_size(ws) else None); return JsonResponse({"ok": True, "size": ws.panel.count()})
 
 @login_required
 @require_POST
@@ -384,23 +381,19 @@ def ws_delete(request, pk): mine(Workspace, request, pk, owner=True).delete(); r
 @login_required
 @require_POST
 def toggle_task(request, pk):
-    """Tick a task off (or undo it) whenever the person has done it, today's tasks and upcoming ones alike."""
+    """Tick a task off (or undo it). Only a task that belongs to today can be completed: tasks for later days stay locked until their day."""
     planner.reschedule_missed(request.user)
     t = mine(PrepTask, request, pk)
     if t.assignee_id and t.assignee_id != request.user.id and t.workspace.user_id != request.user.id: return JsonResponse({"error": "This task belongs to a teammate."}, status=403)
     day = planner.today()
+    if not t.done and not planner.can_complete(t, day): return JsonResponse({"error": f"This task opens on {t.due:%A %d %B}. You can complete it that day."}, status=400)
+    if t.done and t.due != day: return JsonResponse({"error": "Only today's tasks can be changed."}, status=400)
     t.done = not t.done; t.completed_at = timezone.now() if t.done else None; t.save(update_fields=["done", "completed_at"])
-    n = PrepTask.objects.filter(workspace=t.workspace); return JsonResponse({"done": t.done, "id": t.pk, "state": "done" if t.done else "today" if t.due <= day else "later", "workspace_id": t.workspace_id, "done_count": n.filter(done=True).count(), "total": n.count(), "due_count": team.tasks_for(request.user).filter(done=False, due__lte=day).count()})
+    n = PrepTask.objects.filter(workspace=t.workspace); return JsonResponse({"done": t.done, "id": t.pk, "workspace_id": t.workspace_id, "done_count": n.filter(done=True).count(), "total": n.count(), "due_count": team.tasks_for(request.user).filter(done=False, due__lte=day).count()})
 
 @login_required
 def notifications(request):
     planner.reschedule_missed(request.user); return JsonResponse(planner.notifications(request.user))
-
-@login_required
-@require_POST
-def notifications_clear(request):
-    """Clear all: hides every notification that does not need an answer. Tasks stay in the plan."""
-    return JsonResponse(planner.clear_all(request.user))
 
 @login_required
 def team_page(request, pk):
@@ -411,9 +404,8 @@ def team_page(request, pk):
     for m in ws.team.exclude(status="declined").select_related("user").order_by("id"):
         people.append({"id": m.pk, "name": m.name or m.email, "email": m.email, "role": "Teammate", "part": m.part, "me": m.user_id == request.user.id, "tasks": open_(m.user) if m.user else 0, "status": m.status})
     shared = ws.tasks.filter(done=False, assignee=None).count(); my_part = (ws.details or {}).get("coordinator_part", "") if coord else (me.part if me else "")
-    return render(request, "core/team.html", {"ws": ws, "coord": coord, "people": people, "my_part": my_part, "slots": _slot_views(ws, request.user), "sig": team.signature(ws),
-                                              "room": team.MAX_TEAM - team.size(ws), "max": team.MAX_TEAM, "shared": shared, "has_plan": ws.tasks.exists(), "kind": kinds.profile(ws.kind)["label"], "scheduled": ws.scheduled_at, "locked": schedule.passed(ws),
-                                              "live": _live_slot(ws, request.user), "chat": team.chat_items(ws, request.user), "me_name": team.display(request.user), "n_people": len(team.people(ws)), "ready_plan": ws.tasks.exists()})
+    return render(request, "core/team.html", {"ws": ws, "coord": coord, "people": people, "my_part": my_part, "slots": [team.slot_view(s, request.user) for s in ws.slots.order_by("starts")],
+                                              "room": team.MAX_TEAM - team.size(ws), "max": team.MAX_TEAM, "shared": shared, "has_plan": ws.tasks.exists(), "kind": kinds.profile(ws.kind)["label"], "scheduled": ws.scheduled_at})
 
 @login_required
 @require_POST
@@ -446,81 +438,21 @@ def team_split(request, pk):
     if not ws.tasks.exists(): messages.error(request, "Generate the plan first, then the tasks can be shared out."); return redirect("team", pk=pk)
     load = team.split_tasks(ws); messages.success(request, "Tasks shared out between " + str(len(load) or 1) + " people." if load else "You are the only person on the team, so every task is yours."); return redirect("team", pk=pk)
 
-def _slot_views(ws, user):
-    for s in ws.slots.filter(state__in=("open", "proceed")): team.sync(s)   # cancels, starts countdowns and lets a time go ahead before it is drawn
-    return [team.slot_view(s, user) for s in ws.slots.exclude(state="replaced").order_by("-created")[:8]]
-
-def _live_slot(ws, user):
-    """The confirmed time (with its room ID) the team is working towards, as the page draws it, or None."""
-    s = ws.slots.filter(chosen=True).exclude(room_code="").order_by("-id").first()
-    return team.slot_view(s, user) if s else None
-
-def _xhr(request): return request.headers.get("X-Requested-With") == "XMLHttpRequest"
-
-def _reply(request, pk, msg, ok=True, **extra):
-    """Team actions answer the bell's buttons with JSON and the team page's forms with a redirect."""
-    if _xhr(request): return JsonResponse(dict(ok=ok, message=msg, **extra, **({} if ok else {"error": msg})), status=200 if ok else 400)
-    (messages.success if ok else messages.error)(request, msg); return redirect("team", pk=pk)
-
-def _local_dt(raw):
-    return timezone.make_aware(datetime.datetime.strptime(raw.strip().replace("T", " ")[:16], "%Y-%m-%d %H:%M"))
-
 @login_required
 @require_POST
 def team_slot(request, pk):
-    """Only the coordinator sets the time; everyone else is told and answers free or busy."""
     ws = mine(Workspace, request, pk)
-    if not team.is_coordinator(request.user, ws): return _reply(request, pk, "Only the coordinator sets the time. You will be asked to say if you are free.", ok=False)
     try:
-        starts = _local_dt(f"{request.POST.get('date', '')} {request.POST.get('time', '')}"); slot = team.propose_slot(ws, request.user, starts)
-        return _reply(request, pk, "Time confirmed. Everyone is free then." if slot.chosen else "Time sent. Everyone on the team was notified and asked if they are free.")
-    except ValueError as e: return _reply(request, pk, str(e) if "future" in str(e) or "several" in str(e) else "Pick a date and a time.", ok=False)
+        starts = timezone.make_aware(datetime.datetime.strptime(f"{request.POST.get('date', '')} {request.POST.get('time', '')}", "%Y-%m-%d %H:%M")); slot = team.propose_slot(ws, request.user, starts)
+        messages.success(request, "Time confirmed. Everyone is free then." if slot.chosen else "Time proposed. The others are asked to vote in their notifications.")
+    except ValueError as e: messages.error(request, str(e) if "future" in str(e) or "several" in str(e) else "Pick a date and a time.")
+    return redirect("team", pk=pk)
 
 @login_required
 @require_POST
 def team_vote(request, pk, sid):
-    ws = mine(Workspace, request, pk); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws)
-    try: slot = team.vote_slot(slot, request.user, request.POST.get("vote") == "yes")
-    except ValueError as e: return _reply(request, pk, str(e), ok=False)
-    yes = request.POST.get("vote") == "yes"
-    msg = "Time confirmed. Everyone is free then." if slot.chosen else "The time was cancelled because more people are busy than free. Tell us when you are free." if slot.state == "cancelled" else "You are marked free. The countdown has started." if yes and slot.countdown_from else "You are marked free." if yes else "You are marked busy. Tell us when you are free instead."
-    return _reply(request, pk, msg, state=slot.state, needs_times=team.slot_view(slot, request.user)["needs_times"])
-
-@login_required
-@require_POST
-def team_times(request, pk, sid):
-    """A person says when they ARE free. Several people giving different times is fine: the AI picks what works best."""
-    ws = mine(Workspace, request, pk); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws); raw = request.POST.getlist("when") or request.POST.getlist("when[]")
-    try:
-        times = [_local_dt(x) for x in raw if x.strip()]; team.give_times(slot, request.user, times); slot.refresh_from_db()
-        newer = slot.children.order_by("-id").first()
-        return _reply(request, pk, "The AI picked a new time from everyone's answers. It was sent to the whole team to approve." if newer else "Thanks. The AI will pick the best time once everyone who was busy has answered.", picked=bool(newer))
-    except ValueError as e: return _reply(request, pk, str(e) if "future" in str(e) else "Pick a date and a time.", ok=False)
-
-@login_required
-@require_POST
-def team_proceed(request, pk, sid):
-    """The coordinator carries on at this time without the people who are busy."""
-    ws = mine(Workspace, request, pk, owner=True); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws)
-    try: team.proceed(slot, request.user)
-    except ValueError as e: return _reply(request, pk, str(e), ok=False)
-    return _reply(request, pk, "Going ahead without the people who are busy. The countdown has started and everyone was told.")
-
-@login_required
-@require_POST
-def team_pick(request, pk, sid):
-    """The coordinator asks the AI to pick the best time now, from the times people have already given."""
-    ws = mine(Workspace, request, pk, owner=True); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws); new = team.pick_now(slot)
-    return _reply(request, pk, "The AI picked a time and sent it to the team to approve." if new else "Nobody has given a time yet, so the AI has nothing to choose from.", ok=bool(new))
-
-@login_required
-@require_POST
-def team_alarm(request, pk, sid):
-    ws = mine(Workspace, request, pk); team.ack_alarm(get_object_or_404(TimeSlot, pk=sid, workspace=ws), request.user); return JsonResponse({"ok": True})
-
-@login_required
-def team_state(request, pk):
-    ws = mine(Workspace, request, pk); _slot_views(ws, request.user); return JsonResponse({"sig": team.signature(ws)})
+    ws = mine(Workspace, request, pk); slot = get_object_or_404(TimeSlot, pk=sid, workspace=ws); slot = team.vote_slot(slot, request.user, request.POST.get("vote") == "yes")
+    messages.success(request, "Time confirmed. Everyone is free then." if slot.chosen else "Your answer is saved."); return redirect("team", pk=pk)
 
 @login_required
 @require_POST
@@ -528,15 +460,6 @@ def invite_respond(request, mid, action):
     m = get_object_or_404(TeamMember, pk=mid, status="invited")
     if (request.user.email or "").lower() != m.email.lower(): return JsonResponse({"error": "This invitation is for another email address."}, status=403)
     team.respond(m, request.user, action == "accept"); return JsonResponse({"ok": True, "url": f"/w/{m.workspace_id}/team/" if action == "accept" else ""})
-
-def _blocked(s, user):
-    """Why this interview cannot start yet, as a JSON error, or None. Once it is running nothing is blocked."""
-    if lobby.is_team(s.workspace) and user.id != s.workspace.user_id: return JsonResponse({"error": "Only the coordinator's room runs the panel. Answer from your own room."}, status=403)
-    if (s.assessment or {}).get("clock"): return None
-    sc = schedule.status(s.workspace)
-    if sc["passed"]: return JsonResponse({"error": schedule.CLOSED.format(when=sc["when"]), "closed": True}, status=403)
-    why = lobby.gate(s, user)
-    return JsonResponse({"error": why, "waiting": True}, status=409) if why else None
 
 def _start_clock(s):
     """Starts the interview clock once, the first time the room asks for anything."""
@@ -585,10 +508,6 @@ def calendar_page(request):
 @require_POST
 def new_session(request, pk):
     ws = mine(Workspace, request, pk)
-    if not team.is_coordinator(request.user, ws):   # only the coordinator opens the room; everybody else joins it with the room ID
-        messages.error(request, "Only the coordinator opens the interview room. Join it with the room ID you were sent."); return redirect("join")
-    sc = schedule.status(ws)
-    if sc["passed"]: messages.error(request, schedule.CLOSED.format(when=sc["when"])); return redirect(f"/w/{ws.pk}/#interview")
     if not ws.panel.exists(): panelplan.allocate(ws)
     s = Session.objects.create(workspace=ws, mode=panelplan.choose_mode(ws)[0]); return redirect("room", pk=s.pk)
 
@@ -597,17 +516,10 @@ def _iv(i): return {"id": i.id, "name": i.name, "position": i.position, "image":
 @login_required
 def room(request, pk):
     s = mine(Session, request, pk); prof = agents.profile_of(request.user)
-    sc = schedule.status(s.workspace)
-    if s.status == "open" and not (s.assessment or {}).get("clock") and sc["passed"]:   # a room that never started cannot be opened after its time
-        messages.error(request, schedule.CLOSED.format(when=sc["when"])); return redirect(f"/w/{s.workspace_id}/#interview")
     if not s.workspace.panel.exists(): panelplan.allocate(s.workspace)   # ReadyWise, not the candidate, decides who is on the panel
     cands = agents.session_panel(s)
-    if s.status == "open" and not (s.assessment or {}).get("clock") and (not lobby.is_team(s.workspace) or team.is_coordinator(request.user, s.workspace)):
-        try:
-            if warmup.claim(s): jobs.dispatch(jobs.warm_task, s.pk)   # the panel gets ready in the background while the candidate checks the camera and waits in the lobby
-        except Exception: pass
     return render(request, "core/room.html", {"doc_list": agents.doc_checklist(s.workspace), "s": s, "ws": s.workspace, "panel": cands, "limit": LIMITS.get(s.mode, 0), "rec_lang": langs.code(agents.session_language(s)), "lang": agents.session_language(s),
-        "panel_json": json.dumps([_iv(i) for i in cands]), "lobby": lobby.state(s, request.user), "lobby_json": json.dumps(lobby.state(s, request.user))})
+        "panel_json": json.dumps([_iv(i) for i in cands])})
 
 @login_required
 @require_POST
@@ -640,8 +552,6 @@ def room_stt(request, pk):
 @ajax
 def room_turn(request, pk):
     s = mine(Session, request, pk); d = json.loads(request.body)
-    stop = _blocked(s, request.user)
-    if stop: return stop
     s = _start_clock(s)   # the interview clock starts when the panel first speaks, not while the candidate was still checking the camera
     elapsed = int((timezone.now() - s.started_at).total_seconds())
     try: ct = float(d.get("t")); elapsed = min(elapsed, int(ct) + 3) if 0 <= ct < 86400 else elapsed   # the room's own clock wins when it is smaller, so time spent before joining is never taken from the interview
@@ -649,23 +559,16 @@ def room_turn(request, pk):
     if d.get("answer") is not None:
         tag = {"interrupted": "[interrupting the interviewer] ", "build": agents.BUILD_TAG, "cut_off": "[the panel stopped the candidate because the answer ran long] "}.get(d.get("tag"), "")
         if s.status != "open": return JsonResponse({"error": "This interview has ended."}, status=400)
-        team_on = lobby.is_team(s.workspace); who = lobby.claim(s, d.get("remote_id")) if team_on else None
-        by_id, by_name = (who["user"], who["name"]) if who else (request.user.id, team.display(request.user))
-        body = (tag + (f"{by_name}: " if team_on else "") + (d["answer"].strip() or "(no answer given)"))[:9000 if d.get("tag") == "build" else 3000]
+        body = (tag + (d["answer"].strip() or "(no answer given)"))[:9000 if d.get("tag") == "build" else 3000]
         asr = {} if d.get("tag") == "build" or not d["answer"].strip() else tsq.assess(d["answer"], agents.session_language(s))   # recorded with the turn; unreliable words are excluded from the evaluation
         cand = Turn.objects.create(session=s, role="candidate", text=body, offset=elapsed, asr=asr)
-        if team_on: lobby.mark(s, cand.id, by_id, by_name)
         if d.get("tag") != "build" and tsq.usable(asr) and factcheck.worth_checking(cand.text):   # the dedicated fact-check key looks up what was just claimed; the panel hears the result before its next question
             lastq = s.turns.filter(role="interviewer").order_by("-id").first(); factcheck.start(cand, lastq.text if lastq else "")
     t, end, intro = agents.next_turn(s, elapsed)
     if end:   # the interview is over: the evaluation starts now, while the closing words are still being spoken, so the report is ready almost at once
         try: jobs.prefetch_evaluation(s.pk)
         except Exception: pass
-    floor = None
-    if lobby.is_team(s.workspace):
-        if not end and not intro: lobby.assign_floor(s, t.text)
-        floor = lobby.floor_info(s, request.user)
-    return JsonResponse({"floor": floor, "speaker": _iv(t.speaker), "text": t.text, "end": end, "reason": getattr(t, "end_reason", ""), "intro": intro, "limit": LIMITS.get(s.mode, 0), "turn_id": t.id, "grounded": getattr(t, "grounded", None), "challenge": getattr(t, "challenge", None), "n": s.turns.filter(role="interviewer").count()})
+    return JsonResponse({"speaker": _iv(t.speaker), "text": t.text, "end": end, "reason": getattr(t, "end_reason", ""), "intro": intro, "limit": LIMITS.get(s.mode, 0), "turn_id": t.id, "grounded": getattr(t, "grounded", None), "challenge": getattr(t, "challenge", None), "n": s.turns.filter(role="interviewer").count()})
 
 @login_required
 @require_POST
@@ -797,12 +700,9 @@ def room_live_token(request, pk):
     s = mine(Session, request, pk)
     if s.status != "open": return JsonResponse({"error": "This interview has ended."}, status=400)
     if not live.enabled(): return JsonResponse({"error": "Live voice is not set up on this server."}, status=400)
-    if lobby.is_team(s.workspace): return JsonResponse({"error": "Live voice is not available in a team interview. The standard interview is used."}, status=400)
-    stop = _blocked(s, request.user)
-    if stop: return stop
+    s = _start_clock(s)   # same: the clock starts when the interview does
     try: body = json.loads(request.body or b"{}")
     except ValueError: body = {}
-    if not body.get("warm"): s = _start_clock(s)   # the clock starts when the interview does; a connection opened early in the lobby ("warm") does not start it
     try: return JsonResponse(live.mint(s, only=body["iv"]) if isinstance(body.get("iv"), int) else live.mint(s))   # one interviewer's token for a reconnect, otherwise the whole panel
     except Exception: return JsonResponse({"error": "The live voice could not start."}, status=502)
 
@@ -869,159 +769,3 @@ def room_live_challenge(request, pk):
     if not ch or not ch.get("brief"): return JsonResponse({"challenge": None, "final": False})
     s.challenge = ch; s.save(update_fields=["challenge"])
     return JsonResponse({"challenge": ch, "final": True})
-
-# ---------- team waiting room and rescheduling ----------
-@login_required
-def room_lobby(request, pk):
-    """The waiting room as it is now. The room polls this so everybody sees who is ready."""
-    s = mine(Session, request, pk); return JsonResponse(lobby.state(s, request.user))
-
-@login_required
-def room_warm(request, pk):
-    """How ready the panel is. The room page asks every second or so while the candidate is in setup or the lobby; Join waits for it only if it is not done yet."""
-    s = mine(Session, request, pk)
-    if s.status != "open": return JsonResponse({"state": "none", "ready": True, "live": False})
-    if not lobby.is_team(s.workspace) or team.is_coordinator(request.user, s.workspace):
-        try:
-            if warmup.claim(s): jobs.dispatch(jobs.warm_task, s.pk)
-        except Exception: pass
-    s.refresh_from_db(fields=["lobby"]); return JsonResponse(warmup.state(s))
-
-@login_required
-@require_POST
-def room_check(request, pk):
-    """The camera and microphone check passed on this device: the door to the lobby opens for this person."""
-    s = mine(Session, request, pk)
-    try: d = json.loads(request.body or b"{}")
-    except ValueError: d = {}
-    try: s = lobby.set_checked(s, request.user, bool(d.get("cam", True)), bool(d.get("mic", True)))
-    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-    return JsonResponse(dict(lobby.state(s, request.user), ok=True))
-
-@login_required
-@require_POST
-def room_ready(request, pk):
-    """A teammate checks in (ready=1) or takes it back (ready=0)."""
-    s = mine(Session, request, pk)
-    try: s = lobby.set_ready(s, request.user, request.POST.get("ready", "1") != "0")
-    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-    return JsonResponse(dict(lobby.state(s, request.user), ok=True))
-
-@login_required
-@require_POST
-def room_go(request, pk):
-    """The coordinator opens the interview: with everyone, or without the people who are not ready."""
-    s = mine(Session, request, pk, owner=True); sc = schedule.status(s.workspace)
-    if sc["passed"] and not (s.assessment or {}).get("clock"): return JsonResponse({"error": schedule.CLOSED.format(when=sc["when"]), "closed": True}, status=403)
-    try: left = lobby.go(s, request.user)
-    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-    s.refresh_from_db(fields=["lobby"]); return JsonResponse(dict(lobby.state(s, request.user), ok=True, left=left))
-
-@login_required
-@require_POST
-def ws_new_time(request, pk):
-    """A missed interview is never moved. For a solo candidate this sets a NEW interview date; a team sets a new time on the team page so everyone can say if they are free."""
-    ws = mine(Workspace, request, pk, owner=True)
-    if lobby.is_team(ws): messages.error(request, "Set the new time on the team page so everyone can say if they are free."); return redirect("team", pk=ws.pk)
-    try: day = datetime.date.fromisoformat((request.POST.get("date") or "").strip())
-    except ValueError: messages.error(request, "Pick the new date."); return redirect(f"/w/{ws.pk}/#interview")
-    if day < timezone.localdate(): messages.error(request, "Pick today or a day in the future."); return redirect(f"/w/{ws.pk}/#interview")
-    ws.date = day; ws.scheduled_at = None; ws.save(update_fields=["date", "scheduled_at"])
-    try: logic.adjust_plan(ws)   # tasks that were missed are spread over the days that are left
-    except Exception: pass
-    messages.success(request, f"New interview date set: {day:%A %d %B}. The one that was missed stays missed."); return redirect(f"/w/{ws.pk}/#interview")
-
-
-# ---------- group chat ----------
-@login_required
-def team_chat(request, pk):
-    """The team chat: GET returns the messages after ?after=<id>, POST sends one."""
-    ws = mine(Workspace, request, pk)
-    if request.method == "POST":
-        try: m = team.post_message(ws, request.user, request.POST.get("text", ""))
-        except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-        return JsonResponse({"ok": True, "id": m.id})
-    try: after = int(request.GET.get("after") or 0)
-    except ValueError: after = 0
-    return JsonResponse({"items": team.chat_items(ws, request.user, after), "n": len(team.people(ws))})
-
-
-# ---------- the room ID ----------
-@login_required
-def join_page(request):
-    """Type the room ID the coordinator's confirmed time gave you."""
-    if request.method == "POST":
-        code = team.clean_code(request.POST.get("code", ""))
-        if not code: messages.error(request, "A room ID looks like RW-K7M-4QX. Check it and try again."); return redirect("join")
-        return redirect("join_code", code=code)
-    mine_ = [team.slot_view(s, request.user) for s in TimeSlot.objects.filter(workspace__in=team.workspaces_for(request.user), chosen=True).exclude(room_code="").select_related("workspace").order_by("-starts")[:6]]
-    return render(request, "core/join.html", {"slots": [x for x in mine_ if not x["missed"]], "code": request.GET.get("code", "")})
-
-@login_required
-def join_code(request, code):
-    """Resolves a room ID: opens the interview room (device check first, then the lobby) for a member of that team."""
-    slot = team.slot_for_code(code, request.user)
-    if not slot: messages.error(request, "That room ID does not match an interview you are on. It may be an older time that was replaced."); return redirect("join")
-    ws = slot.workspace; coord = team.is_coordinator(request.user, ws); view = team.slot_view(slot, request.user)
-    if view["missed"]: messages.error(request, "That interview was missed and cannot be rescheduled. The coordinator can set another time."); return redirect("team", pk=ws.pk)
-    s = ws.sessions.filter(status="open", started_at__gte=slot.created).order_by("-id").first()
-    if s: return redirect("room", pk=s.pk)
-    if coord:
-        if not ws.panel.exists(): panelplan.allocate(ws)
-        s = Session.objects.create(workspace=ws, mode=panelplan.choose_mode(ws)[0]); return redirect("room", pk=s.pk)
-    return render(request, "core/join_wait.html", {"ws": ws, "slot": view, "code": slot.room_code})
-
-@login_required
-def join_status(request, code):
-    """Polled by the waiting page: the room URL as soon as the coordinator has opened it."""
-    slot = team.slot_for_code(code, request.user)
-    if not slot: return JsonResponse({"open": False, "gone": True})
-    s = slot.workspace.sessions.filter(status="open", started_at__gte=slot.created).order_by("-id").first()
-    return JsonResponse({"open": bool(s), "url": f"/room/{s.pk}/" if s else ""})
-
-
-@login_required
-def team_feed(request, pk):
-    """What a teammate's device follows: the new turns (panel questions and everyone's answers), who has the floor, and whether the interview is over."""
-    s = mine(Session, request, pk); lb = s.lobby or {}; by = lb.get("by") or {}
-    try: after = int(request.GET.get("after") or 0)
-    except ValueError: after = 0
-    coord = team.display(s.workspace.user); out = []
-    for t in s.turns.filter(id__gt=after).select_related("speaker").order_by("id")[:40]:
-        if t.role == "interviewer":
-            out.append({"id": t.id, "role": "interviewer", "text": t.text, "speaker": _iv(t.speaker) if t.speaker else {"id": 0, "name": "Panel", "position": "", "gender": "m", "pitch": 1.0, "rate": 1.0, "image": ""}})
-        else:
-            b = by.get(str(t.id)) or {}; name = b.get("name") or coord
-            out.append({"id": t.id, "role": "candidate", "text": lobby.clean(t.text, name), "by": b.get("id") or s.workspace.user_id, "name": name})
-    running = bool((s.assessment or {}).get("clock"))
-    return JsonResponse({"turns": out, "floor": lobby.floor_info(s, request.user), "ended": s.status != "open", "me": request.user.id,
-                         "elapsed": int((timezone.now() - s.started_at).total_seconds()) if running else None})
-
-@login_required
-@require_POST
-def team_answer(request, pk):
-    """A teammate sends the answer they just gave, from their own device. The coordinator's room picks it up and the panel carries on."""
-    s = mine(Session, request, pk)
-    try: d = json.loads(request.body or b"{}")
-    except ValueError: d = {}
-    try: lobby.submit_answer(s, request.user, str(d.get("text", "")), str(d.get("tag") or ""))
-    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-    return JsonResponse({"ok": True})
-
-@login_required
-@require_POST
-def team_take(request, pk):
-    """The coordinator's room asks if the person with the floor has answered yet."""
-    s = mine(Session, request, pk, owner=True)
-    try: r = lobby.take_answer(s, request.user)
-    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-    return JsonResponse(r or {"none": True})
-
-@login_required
-@require_POST
-def team_floor(request, pk):
-    """The coordinator hands the floor to someone."""
-    s = mine(Session, request, pk, owner=True)
-    try: d = json.loads(request.body or b"{}"); lobby.set_floor(s, request.user, int(d.get("user")))
-    except (ValueError, TypeError) as e: return JsonResponse({"error": str(e) if isinstance(e, ValueError) and str(e) and "int()" not in str(e) else "Pick someone on the team."}, status=400)
-    return JsonResponse({"ok": True, "floor": lobby.floor_info(s, request.user)})

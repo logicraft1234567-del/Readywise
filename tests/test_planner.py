@@ -12,12 +12,9 @@ def setup(client, db):
 
 def mk(ws, days, **kw): return PrepTask.objects.create(workspace=ws, due=date.today() + timedelta(days=days), title=kw.pop("title", "SQL indexes"), **kw)
 
-def test_any_task_can_be_ticked_when_done_today_or_ahead(client, setup):
+def test_future_locked_today_completes_and_undoes(client, setup):
     u, ws = setup; later, now = mk(ws, 2), mk(ws, 0, title="Today task")
-    r = client.post(f"/task/{later.pk}/toggle/"); assert r.status_code == 200 and r.json()["done"] is True and r.json()["state"] == "done"   # done ahead of its day
-    later.refresh_from_db(); assert later.done and later.completed_at
-    r = client.post(f"/task/{later.pk}/toggle/").json(); assert r["done"] is False and r["state"] == "later"   # and it can be undone
-    c = client.get("/tasks/").content.decode(); assert "Mark as done" in c or "tasks-data" in c
+    r = client.post(f"/task/{later.pk}/toggle/"); assert r.status_code == 400 and "opens on" in r.json()["error"]
     r = client.post(f"/task/{now.pk}/toggle/"); assert r.status_code == 200 and r.json()["done"] is True
     now.refresh_from_db(); assert now.done and now.completed_at
     assert client.post(f"/task/{now.pk}/toggle/").json()["done"] is False

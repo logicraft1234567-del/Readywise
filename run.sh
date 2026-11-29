@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
-[ -f .env ] || touch .env   # add your keys to .env (see README, "Settings")
+[ -f .env ] || cp .env.example .env
 python -m pip install -r requirements.txt
 python manage.py migrate
 python manage.py runserver

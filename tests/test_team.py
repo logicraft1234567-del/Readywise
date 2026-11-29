@@ -58,10 +58,10 @@ def test_a_time_is_confirmed_when_everyone_says_yes(client, setup):
     u, _ = setup; ws = pitch(u); k, m, c = member(ws, "kola@gmail.com"); day = (timezone.localtime() + timedelta(days=3)).date().isoformat()
     r = client.post(f"/w/{ws.pk}/team/slot/", {"date": day, "time": "16:30"}); assert r.status_code == 302
     s = ws.slots.get(); assert not s.chosen and not Workspace.objects.get(pk=ws.pk).scheduled_at
-    n = c.get("/notifications/").json(); assert any("set a time" in i["title"] and i["cat"] == "schedule" for i in n["items"])   # the teammate is told
+    assert any("Vote on a time" in i["title"] for i in c.get("/notifications/").json()["items"])   # the teammate is asked
     c.post(f"/w/{ws.pk}/team/vote/{s.pk}/", {"vote": "yes"}); ws.refresh_from_db(); s.refresh_from_db()
     assert s.chosen and ws.scheduled_at and ws.date.isoformat() == day
-    page = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "Locked in" in page and s.room_code.startswith("RW-") and s.room_code in page
+    assert "is confirmed" in client.get(f"/w/{ws.pk}/team/").content.decode()
 
 def test_the_new_interview_flow_asks_about_teammates_for_pitch_and_hackathon_only(client, setup):
     from core.views import interview_config
@@ -98,84 +98,4 @@ def test_the_workspace_page_shows_verified_competitors_and_the_team_button(clien
     ws = Workspace.objects.create(user=u, title="Orbit", kind="hackathon", company="Orbit", position="ETHGlobal", researched_at=timezone.now(), research={"summary": "Summary text", "sections": [], "topics": [], "competitors": comp})
     h = client.get(f"/w/{ws.pk}/").content.decode()
     assert "Competitors that really compete" in h and "Uber" in h and "Direct competitor" in h and "Checked and left out" in h and "Slack" in h and f"/w/{ws.pk}/team/" in h
-    t = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "Invite teammates" in t and "Set a time" in t and "Your part" in t
-
-
-# ---------- the schedule: notify, countdown, alarm, AI cancel and re-pick, continue without them ----------
-def _slot(client, ws, days=3, hour="16:30"):
-    day = (timezone.localtime() + timedelta(days=days)).date().isoformat(); client.post(f"/w/{ws.pk}/team/slot/", {"date": day, "time": hour}); return ws.slots.order_by("-id").first()
-
-def _vote(c, ws, s, v): return c.post(f"/w/{ws.pk}/team/vote/{s.pk}/", {"vote": v}, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
-
-def _when(days, hour): return (timezone.localtime() + timedelta(days=days)).strftime("%Y-%m-%d") + f"T{hour}"
-
-def test_only_the_coordinator_sets_the_time_and_everyone_is_notified(client, setup):
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada")
-    day = (timezone.localtime() + timedelta(days=3)).date().isoformat()
-    r = ck.post(f"/w/{ws.pk}/team/slot/", {"date": day, "time": "10:00"}, HTTP_X_REQUESTED_WITH="XMLHttpRequest"); assert r.status_code == 400 and not ws.slots.exists()   # a teammate cannot set it
-    s = _slot(client, ws)
-    for c in (ck, ca):
-        items = [i for i in c.get("/notifications/").json()["items"] if i["type"] == "slot"]; assert items and items[0]["cat"] == "schedule" and items[0]["slot"]["mine"] is None and items[0]["needs"]
-    assert not [i for i in client.get("/notifications/").json()["items"] if i.get("slot") and i["slot"]["mine"] is None]   # the coordinator's own proposal counts as a yes
-
-def test_the_first_free_answer_starts_the_countdown_and_the_alarm_rings_at_the_time(client, setup):
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws)
-    assert not TimeSlot.objects.get(pk=s.pk).countdown_from and not ck.get("/notifications/").json()["alarms"]
-    assert _vote(ck, ws, s, "yes").status_code == 200; s.refresh_from_db(); assert s.countdown_from and s.state == "open" and not s.chosen   # one teammate is free: counting down
-    al = ck.get("/notifications/").json()["alarms"]; assert len(al) == 1 and 0 < al[0]["ms"] and al[0]["slot"] == s.pk
-    s.starts = timezone.now() - timedelta(minutes=1); s.save(); n = ck.get("/notifications/").json(); assert n["alarms"] and n["alarms"][0]["ms"] < 0   # it is time: the browser rings
-    s.refresh_from_db(); assert s.state == "proceed" and s.chosen   # nobody out-voted it, so it goes ahead
-    assert ck.post(f"/w/{ws.pk}/team/alarm/{s.pk}/").status_code == 200 and not ck.get("/notifications/").json()["alarms"]   # heard once, quiet after
-    assert ca.get("/notifications/").json()["alarms"]   # Ada did not say busy, so her alarm still rings
-
-def test_busy_people_get_no_alarm(client, setup):
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws)
-    _vote(ck, ws, s, "yes"); _vote(ca, ws, s, "no"); assert not ca.get("/notifications/").json()["alarms"] and client.get("/notifications/").json()["alarms"]
-
-def test_more_busy_than_free_cancels_and_the_ai_picks_the_best_time_from_different_answers(client, setup, monkeypatch):
-    from core.services import ai
-    monkeypatch.setattr(ai, "call", lambda *a, **kw: (_ for _ in ()).throw(ai.AIError("offline")))   # no AI in tests: the computed best time is used
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com", "Kola"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws)
-    assert _vote(ck, ws, s, "no").status_code == 200; s.refresh_from_db(); assert s.state == "open"   # 1 free, 1 busy: not yet more busy than free
-    r = _vote(ca, ws, s, "no"); s.refresh_from_db(); assert s.state == "cancelled" and "cancelled" in r.json()["message"] and r.json()["needs_times"]   # 2 busy, 1 free
-    for c in (ck, ca):   # the coordinator fixed this time, so the bell says nothing to them about it (the team page does)
-        n = c.get("/notifications/").json(); assert any(i["type"] == "slot" and i["slot"]["state"] == "cancelled" for i in n["items"]) and not n["alarms"]
-    assert not [i for i in client.get("/notifications/").json()["items"] if i["type"] == "slot"]
-    d1, d2 = _when(5, "15:00"), _when(5, "15:30"); ck.post(f"/w/{ws.pk}/team/times/{s.pk}/", {"when": d1}, HTTP_X_REQUESTED_WITH="XMLHttpRequest"); s.refresh_from_db(); assert s.state == "cancelled"   # Ada has not answered yet
-    r = ca.post(f"/w/{ws.pk}/team/times/{s.pk}/", {"when": [d2, _when(6, "09:00")]}, HTTP_X_REQUESTED_WITH="XMLHttpRequest"); assert r.status_code == 200 and r.json()["picked"]
-    s.refresh_from_db(); new = ws.slots.get(ai=True); assert s.state == "replaced" and new.parent_id == s.pk and new.state == "open" and not new.chosen
-    assert timezone.localtime(new.starts).strftime("%H:%M") in ("15:00", "15:30")   # the two answers within 45 minutes of each other win over the odd one out
-    assert {u2.id for u2 in people(ws)} and new.votes.get(str(k.id)) == "yes" and new.votes.get(str(a.id)) == "yes" and str(u.id) not in new.votes   # those who offered it are in, the coordinator is asked
-    for c in (client, ck, ca): assert any(i["type"] == "slot" and i["slot"]["ai"] and "AI picked" in i["title"] for i in c.get("/notifications/").json()["items"])
-    assert not Workspace.objects.get(pk=ws.pk).scheduled_at
-    _vote(client, ws, new, "yes"); new.refresh_from_db(); ws.refresh_from_db(); assert new.chosen and ws.scheduled_at == new.starts   # everyone approved
-
-def test_the_coordinator_can_continue_without_the_busy_people(client, setup):
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws)
-    _vote(ck, ws, s, "no"); _vote(ca, ws, s, "no"); s.refresh_from_db(); assert s.state == "cancelled"
-    assert ck.post(f"/w/{ws.pk}/team/proceed/{s.pk}/", HTTP_X_REQUESTED_WITH="XMLHttpRequest").status_code == 404   # only the coordinator
-    assert team.slot_view(s, u)["can_proceed"]   # the coordinator does this from the team page
-    r = client.post(f"/w/{ws.pk}/team/proceed/{s.pk}/", HTTP_X_REQUESTED_WITH="XMLHttpRequest"); assert r.status_code == 200
-    s.refresh_from_db(); ws.refresh_from_db(); assert s.state == "proceed" and s.chosen and s.countdown_from and ws.scheduled_at == s.starts
-    assert client.get("/notifications/").json()["alarms"] and not ck.get("/notifications/").json()["alarms"]   # it rings for the coordinator, not for the people who said busy
-
-def test_no_pick_without_times_and_the_coordinator_can_ask_the_ai_now(client, setup, monkeypatch):
-    from core.services import ai
-    monkeypatch.setattr(ai, "call", lambda *a, **kw: (json.dumps({"pick": 0, "reason": "Most people can make it."}), []))
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws); _vote(ck, ws, s, "no"); _vote(ca, ws, s, "no")
-    assert client.post(f"/w/{ws.pk}/team/pick/{s.pk}/", HTTP_X_REQUESTED_WITH="XMLHttpRequest").status_code == 400 and not ws.slots.filter(ai=True).exists()
-    ck.post(f"/w/{ws.pk}/team/times/{s.pk}/", {"when": _when(4, "11:00")}, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
-    assert client.post(f"/w/{ws.pk}/team/pick/{s.pk}/", HTTP_X_REQUESTED_WITH="XMLHttpRequest").status_code == 200
-    new = ws.slots.get(ai=True); assert "Most people can make it." in new.note and timezone.localtime(new.starts).strftime("%H:%M") == "11:00"
-
-def test_team_page_and_bell_render_the_schedule(client, setup):
-    u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws); _vote(ck, ws, s, "yes")
-    h = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "data-cd" in h and "Countdown running" in h and "Test the alarm sound" in h and "Send to the team" in h and 'id="chat"' in h
-    h = ck.get(f"/w/{ws.pk}/team/").content.decode(); assert "Send to the team" not in h and 'id="chat"' in h and "Open the room" not in h
-    assert client.get(f"/w/{ws.pk}/team/state/").json()["sig"]
-
-def test_notifications_are_grouped_by_category(client, setup):
-    u, ws = setup; mk(ws, 0, title="Today task", detail="x" * 200); n = client.get("/notifications/").json()
-    assert [c["key"] for c in n["cats"]] == ["invite", "schedule", "tasks", "interview", "team"] and all("cat" in i for i in n["items"]) and {i["cat"] for i in n["items"]} >= {"tasks", "interview"}
-
-def people(ws): return team.people(ws)
+    t = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "Invite teammates" in t and "Propose a time" in t and "Your part" in t

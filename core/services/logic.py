@@ -71,34 +71,8 @@ BANKS = {
 }
 VOICES = ["troy", "austin", "daniel", "hannah", "diana", "autumn"]  # Groq Orpheus voices: three male, three female
 SEED_VOICE = {"Tom": "troy", "Mask": "austin", "Sarah": "hannah", "Alex": "daniel", "David": "austin", "Michael": "troy", "Elena": "diana", "Peter": "daniel", "Nia": "autumn", "Victoria": "diana"}
-def _dedupe_seed():
-    """Merge duplicate built-in interviewers (same name, owner=None) into the oldest one.
-    Duplicates appear when two server workers seed at the same moment. Panels and session
-    speakers that pointed at a duplicate are moved to the kept row, so nothing is lost."""
-    from django.db.models import Min, Count
-    dups = Interviewer.objects.filter(owner=None).values("name").annotate(n=Count("id"), keep=Min("id")).filter(n__gt=1)
-    for d in dups:
-        keep = Interviewer.objects.get(pk=d["keep"])
-        for extra in Interviewer.objects.filter(owner=None, name=d["name"]).exclude(pk=keep.pk):
-            for ws in Workspace.objects.filter(panel=extra):
-                ws.panel.add(keep); ws.panel.remove(extra)
-            Turn.objects.filter(speaker=extra).update(speaker=keep)
-            for se in [x for x in Session.objects.exclude(panel_ids=[]) if extra.pk in (x.panel_ids or [])]:  # sessions remember their panel by id
-                se.panel_ids = list(dict.fromkeys(keep.pk if i == extra.pk else i for i in se.panel_ids)); se.save(update_fields=["panel_ids"])
-            extra.delete()
-
 def ensure_seed():
-    from django.db import connection, transaction
     q = Interviewer.objects.filter(owner=None)
     if q.count() == len(SEED) and q.filter(name="Michael", position="Visa Officer").exclude(rubric="").exists() and q.filter(name="Tom", voice_name="troy").exists(): return
-    with transaction.atomic():
-        if connection.vendor == "postgresql":  # one worker seeds at a time; the others wait, then find it already done
-            with connection.cursor() as cur: cur.execute("SELECT pg_advisory_xact_lock(74210001)")
-        _dedupe_seed()
-        for r in SEED:
-            defaults = dict(position=r[1], personality=r[2], style=r[3], expertise=r[4], responsibilities=r[5], objectives=r[6], difficulty=r[7], image=r[8], gender=r[9], pitch=r[10], rate=r[11], focus=r[12], voice_name=SEED_VOICE.get(r[0], "troy"), question_bank=BANKS[r[0]][0], rubric=BANKS[r[0]][1])
-            row = Interviewer.objects.filter(owner=None, name=r[0]).order_by("id").first()  # never .get(): it raises if a duplicate ever exists
-            if row is None: Interviewer.objects.create(owner=None, name=r[0], **defaults)
-            else:
-                for k, v in defaults.items(): setattr(row, k, v)
-                row.save()
+    for r in SEED:
+        Interviewer.objects.update_or_create(owner=None, name=r[0], defaults=dict(position=r[1], personality=r[2], style=r[3], expertise=r[4], responsibilities=r[5], objectives=r[6], difficulty=r[7], image=r[8], gender=r[9], pitch=r[10], rate=r[11], focus=r[12], voice_name=SEED_VOICE.get(r[0], "troy"), question_bank=BANKS[r[0]][0], rubric=BANKS[r[0]][1]))
