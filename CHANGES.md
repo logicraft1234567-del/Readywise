@@ -1,3 +1,8 @@
+## Scroll fix (landing page and public pages)
+- Cause: app.css locked `html` and `body` to `overflow:hidden; height:100%` on every desktop screen. That lock is only meant for the signed-in app shell, but the landing page, guide, login/register and wizard load the same stylesheet, so none of them could scroll.
+- Fix: the lock now applies only to `html.rw-app`, set in `core/templates/core/app_base.html`. Public pages scroll natively.
+- The intro film (`reveal.js`) also skips itself on any wheel, touch-scroll, Arrow Down or Page Down, so it can never hold the page still.
+
 # Team schedule, countdown and alarm, grouped notifications, tick-anything tasks
 
 ## Team schedule (team page and bell)
