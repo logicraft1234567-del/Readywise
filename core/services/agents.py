@@ -10,6 +10,29 @@ from ..models import *
 def profile_of(user):
     return Profile.objects.get_or_create(user=user)[0]
 
+def first_name_of(user, prof=None):
+    """The candidate's first name for interviewers to use: the profile name, else the account's first name, else empty (never the login username)."""
+    prof = prof or profile_of(user)
+    for src in ((prof.full_name or ""), (getattr(user, "first_name", "") or "")):
+        if src.strip(): return src.strip().split()[0]
+    return ""
+
+def name_rule(first):
+    """Prompt text: how an interviewer learns and uses the candidate's name."""
+    if first: return f"CANDIDATE NAME: the candidate's first name is {first}. Use it naturally now and then (not in every sentence), the way a real interviewer would."
+    return ("CANDIDATE NAME: you do not know the candidate's name yet. If they have not told you it earlier in this conversation, politely ask for it in your first words (for example: And how would you like me to address you?). "
+            "Once they tell you, remember it and use it naturally now and then. If they gave it earlier in the conversation, use that.")
+
+INTRO_RULE = ("HOW YOU INTRODUCE YOURSELF: say ONLY your first name and your job title, nothing else (for example: I'm Tom, Chief Executive Officer). "
+              "Never say which company, organisation, school, embassy or programme you work for, never say 'at' or 'of' followed by an organisation name, and never mention the candidate's target organisation as if it were yours. "
+              "Introduce yourself only once, at the start.")
+
+def strip_org(text, ws):
+    """Safety net: remove 'of/at <organisation>' from an introduction line if the model slipped."""
+    org = (getattr(ws, "company", "") or "").strip()
+    if len(org) < 2 or org.lower() not in (text or "").lower(): return text
+    return re.sub(r"[,\s]+(?:of|at|for|with|from)\s+(?:the\s+)?" + re.escape(org), "", text, flags=re.I)
+
 def _brief(ws, n):
     from . import research as _r
     return _r.brief(ws, n)
@@ -492,7 +515,7 @@ def close_text(text, lang="English", reason="finished"):
 def next_turn(sess, elapsed):
     """Returns (turn, interview_over, is_intro). Intro turns need no candidate answer before the next interviewer speaks."""
     ws = sess.workspace; panel = session_panel(sess); turns = list(sess.turns.order_by("id"))
-    asked = [t for t in turns if t.role == "interviewer"]; p = profile_of(ws.user); lang = p.language or "English"; first = (p.full_name or "").split(" ")[0]
+    asked = [t for t in turns if t.role == "interviewer"]; p = profile_of(ws.user); lang = p.language or "English"; first = first_name_of(ws.user, p)
     remaining = ws.duration * 60 - elapsed
     closing = remaining <= close_window(ws)   # the length the candidate chose decides when the interview closes, never the number of questions asked
     people = "\n".join(f"- id={i.id} {i.name}, {i.position}. Personality: {i.personality}. Style: {i.style}. Responsible for: {i.responsibilities}. Difficulty: {i.difficulty}. "
@@ -507,10 +530,12 @@ def next_turn(sess, elapsed):
         prompt = f"""You are playing {sp.name}, {sp.position}, at the start of a REAL interview (not practice: speak as the real person would). Only one interviewer speaks per turn.
 {ctx(ws)}
 PANEL:\n{people}
-Task: {"Greet the candidate" + (f" by first name ({first})" if first else "") + ", say who you are and your role in one short sentence. " if intro_i == 0 else f"Introduce yourself in one short sentence: your name and your role. "}{"Do not describe what you will assess and do not say what the interview is for; the candidate knows. " }{"Then ask your opening question as someone in your role would open this kind of interview in real life (for example: to introduce themselves and say why they are here, or for a visa officer the purpose of the trip). " if last or solo else "Do not ask a question yet. "}Speak in {lang}. Formal, calm, brief, no exclamation marks, no praise, no mention of practice or simulation. Max 40 words.
+{INTRO_RULE}
+{name_rule(first)}
+Task: {"Greet the candidate" + (f" by first name ({first})" if first else "") + ", then say your name and your job title in one short sentence" + ("" if first else ", and ask what they would like to be called") + ". " if intro_i == 0 else "Introduce yourself in one short sentence: your first name and your job title only. "}{"Do not describe what you will assess and do not say what the interview is for; the candidate knows. " }{"Then ask your opening question as someone in your role would open this kind of interview in real life (for example: to introduce themselves and say why they are here, or for a visa officer the purpose of the trip). " if (last or solo) and (first or intro_i != 0) else ("Do not ask a question yet. " if not (last or solo) else "Your only question is how they would like to be addressed. ")}Speak in {lang}. Formal, calm, brief, no exclamation marks, no praise, no mention of practice or simulation. Max 40 words.
 Return JSON only: {{"text": str}}"""
         text, _ = ai.call(prompt, json_mode=True, temperature=0.7, purpose="interview", max_tokens=300, effort="low"); d = ai.parse_json(text)
-        t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=polish(d.get("text", ""))[:700], topic="introductions", offset=int(elapsed))
+        t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=strip_org(polish(d.get("text", "")), ws)[:700], topic="introductions", offset=int(elapsed))
         return t, False, not last
     plan = build_plan(sess); declined = False
     if plan == "asked":   # the candidate was asked whether they want a short coding exercise: their next words are the answer (anything but a clear yes means no)
@@ -563,6 +588,8 @@ Return JSON only: {{"text": str}}"""
     shape = {1: "SOLO INTERVIEW: you are the only interviewer. Cover every area yourself in a natural one-to-one conversation.", 2: "PAIR: two interviewers who split the areas between them; hand over naturally and never repeat the other's question."}.get(len(panel), "FULL PANEL: three interviewers working from one shared plan; nobody repeats a question or covers another's area.")
     prompt = f"""You run a REAL interview as its panel. This is not practice or a mock: the candidate's outcome depends on it. Only one interviewer speaks per turn.
 {ctx(ws)}
+{name_rule(first_name_of(ws.user))}
+Never re-introduce yourself and never mention which organisation you work for; if you must refer to yourself, use only your name and job title.
 PANEL SHAPE: {shape}
 THE PANEL'S SHARED PLAN (agreed before the candidate came in; NOW is the current area):
 {agenda_text(agenda, panel)}
