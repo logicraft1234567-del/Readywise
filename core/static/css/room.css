@@ -254,3 +254,18 @@ body.in-room .rm-live{height:100dvh;min-height:0}
 .rm-chip{padding:.3rem .75rem;border-radius:999px;border:1px solid var(--line);background:var(--veil);color:inherit;font:inherit;cursor:pointer}
 .rm-chip:hover{background:var(--veil2)}.rm-chip.on{background:var(--b1);color:var(--on-b1);border-color:var(--b1);font-weight:600}
 .rm-chip:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+
+/* team entry: step 1 camera check, step 2 lobby, step 3 interview; and the room ID chip */
+.dc-steps{display:flex;gap:.5rem;margin:0 0 1rem;padding:0;list-style:none;flex-wrap:wrap}
+.dc-steps li{display:flex;align-items:center;gap:.45rem;padding:.38rem .8rem .38rem .4rem;border-radius:999px;border:1px solid var(--line);color:var(--mut);font-size:.82rem;font-weight:600;background:var(--veil)}
+.dc-steps li b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--line2);color:var(--ink);font-size:.74rem}
+.dc-steps li.on{color:var(--ink);border-color:var(--b1,#2563eb)}
+.dc-steps li.on b{background:var(--b1,#2563eb);color:#fff}
+.dc-steps li.done b{background:var(--ok,#16a34a);color:#fff}
+.dc-steps li.done{color:var(--ink)}
+.dc-gate{display:grid;gap:.6rem;margin:.2rem 0 1rem;padding:1rem 1.1rem;border-radius:var(--r2);background:var(--veil);border:1px dashed var(--b1,#2563eb)}
+.dc-gate h2{margin:0;font-size:1rem;font-weight:600}
+.dc-gate p{margin:0;font-size:.9rem;line-height:1.5;color:var(--mut)}
+.dc-gate[hidden]{display:none}
+.wr-code{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;font-size:.85rem;color:var(--mut)}
+.wr-code b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.05rem;letter-spacing:.08em;color:var(--ink);padding:.2rem .6rem;border-radius:10px;border:1px solid var(--line);background:var(--bg,transparent)}

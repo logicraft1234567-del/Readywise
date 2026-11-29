@@ -25,7 +25,7 @@ async function checkDevices() {
     stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }, audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); row("chk-cam", "bad", "Camera unavailable. You can still interview with your microphone."); }
-    catch (e2) { stream = null; row("chk-mic", "bad", "Microphone blocked: you can still answer by typing. Allow the microphone in your browser's address bar to speak."); row("chk-cam", "bad", "Camera and microphone blocked."); return; }
+    catch (e2) { stream = null; row("chk-mic", "bad", "Microphone blocked: you can still answer by typing. Allow the microphone in your browser's address bar to speak."); row("chk-cam", "bad", "Camera and microphone blocked."); deviceResult(false, false); return; }
   }
   if (stream.getVideoTracks().length) {
     $("pre").srcObject = stream; const s = stream.getVideoTracks()[0].getSettings(), w = s.width || 0;
@@ -42,6 +42,7 @@ async function checkDevices() {
   });
   cap.open("answer", 1400); row("chk-mic", "ok", "Microphone: connected");
   row("chk-stt", "", "Speech to text: say a few words to test it");
+  deviceResult(!!stream.getVideoTracks().length, true);
 }
 async function testSTT(blob) {
   row("chk-stt", "", "Speech to text: transcribing…");
@@ -275,12 +276,34 @@ function enterRoom() {   // the interview takes the whole screen: only the panel
   document.body.classList.add("in-room");
   try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => { }); } catch (e) { }
 }
+/* ---------- step 1 of a team interview: the camera and microphone check. The lobby only opens after it ---------- */
+let DEV = null;
+function deviceResult(cam, mic) {
+  DEV = { cam, mic }; const b = $("dc-continue"); if (!b || !WR.team || WR.me_checked) return;
+  const m = $("dc-msg"), t = $("dc-continue-t");
+  if (cam && mic) { m.textContent = "Camera and microphone work. You can go to the lobby."; t.textContent = "Continue to the lobby"; }
+  else if (mic) { m.textContent = "No camera found, but your microphone works. You can join without a camera, or fix it and check again."; t.textContent = "Continue without a camera"; }
+  else { m.textContent = "Your microphone is blocked. You can type your answers, or allow it in the address bar and check again."; t.textContent = "Continue and type my answers"; }
+  b.hidden = false;
+}
+function showLobbyStep() {
+  const g = $("dc-gate"), w = $("wr"); if (g) g.hidden = true; if (w) w.hidden = false;
+  $("dc-s1") && ($("dc-s1").className = "done"); $("dc-s2") && ($("dc-s2").className = "on");
+  if (WR.coord) { $("go") && ($("go").hidden = false); const any = $("go-anyway"); if (any) any.hidden = !!WR.all_ready; }
+  icons();
+}
+async function continueToLobby() {
+  const b = $("dc-continue"); if (!DEV) return; b.disabled = true;
+  try { WR = await post(`/room/${SID}/lobby/check/`, { cam: DEV.cam, mic: DEV.mic }); showLobbyStep(); drawLobby(WR); if (!WR.go && !WR.closed && !wrTimer) wrTimer = setInterval(pollLobby, 3000); }
+  catch (e) { $("dc-msg").textContent = e.message; b.disabled = false; }
+}
 /* ---------- team waiting room: nobody starts until the team is ready, and the coordinator can carry on without the ones who are not ---------- */
 let joiningMate = false, WR = (typeof LOBBY0 !== "undefined" && LOBBY0) || { team: false }, wrTimer = null;
 function drawLobby(st) {
   WR = st; const box = $("wr"); if (!box) return;
   $("wr-who").innerHTML = st.people.map(p => `<li class="${p.ready ? "ok" : ""}"><i class="dot"></i><span>${esc(p.name)}${p.me ? " (you)" : ""}</span><small>${p.role === "Coordinator" ? "Coordinator" : p.skipped ? "Left out" : p.ready ? "Ready" : "Not ready yet"}</small></li>`).join("");
   const msg = $("wr-msg"), ready = $("wr-ready"), unready = $("wr-unready");
+  if (!st.me_checked) return;   // step 1 (camera check) comes first: the lobby stays closed until it has passed
   if (st.coord) {
     $("go").disabled = !st.all_ready; const any = $("go-anyway"); if (any) any.hidden = st.all_ready;
     msg.textContent = st.all_ready ? "Everyone is ready. You can join the interview." : `Waiting for ${st.waiting.join(", ")} (${st.ready} of ${st.total} ready). You can wait, or continue without them.`;
@@ -300,6 +323,8 @@ async function setReady(on) { const b = $(on ? "wr-ready" : "wr-unready"); b.dis
 function continueWithout() { const names = (WR.waiting || []).join(", "); if (confirm(`Start the interview without ${names || "the people who are not ready"}?`)) begin(); }
 document.addEventListener("DOMContentLoaded", () => {
   if (!WR.team || !$("wr")) return; drawLobby(WR);
+  $("dc-continue") && ($("dc-continue").onclick = continueToLobby);
+  $("wr-copy") && ($("wr-copy").onclick = () => { const c = $("wr-code").textContent; (navigator.clipboard ? navigator.clipboard.writeText(c) : Promise.reject()).then(() => toast("Room ID copied."), () => toast("Room ID: " + c)); });
   $("wr-ready") && ($("wr-ready").onclick = () => setReady(true)); $("wr-unready") && ($("wr-unready").onclick = () => setReady(false));
   if (!WR.go && !WR.closed) wrTimer = setInterval(pollLobby, 3000);
 });

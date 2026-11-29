@@ -1,49 +1,84 @@
-{% extends 'core/app_base.html' %}{% block title %}Team: {{ ws.title }}{% endblock %}
+{% extends 'core/app_base.html' %}{% load static %}{% block title %}Team: {{ ws.title }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/team.css' %}">{% endblock %}
 {% block content %}
-<div class="pg-head"><div><a class="text-sm" href="{% url 'ws' ws.pk %}" style="color:var(--mut)">&larr; {{ ws.title }}</a><h1>Team</h1><p>{{ kind }}. {% if coord %}You are the coordinator: you invite people, run the plan and the tasks are shared out between everyone.{% else %}You share this workspace with the team. Fill in your part and pick a time with everyone.{% endif %}</p></div></div>
+<div class="pg-head"><div><a class="text-sm" href="{% url 'ws' ws.pk %}" style="color:var(--mut)">&larr; {{ ws.title }}</a><h1>Team</h1><p>{{ kind }}. {% if coord %}You are the coordinator. You run the research, the panel, the plan and the interview, and you set the time. Everyone else answers and joins with the room ID.{% else %}You share this workspace with the team. Fill in your part, say if you are free, and join the interview with the room ID.{% endif %}</p></div>
+  <a class="btn" href="{% url 'join' %}"><i data-lucide="key-round" width="16"></i>Join with a room ID</a></div>
 {% if messages %}<div class="tm-msgs" role="status">{% for m in messages %}<div class="tm-msg {{ m.tags }}">{{ m }}</div>{% endfor %}</div>{% endif %}
 
-<section class="tm-sec"><div class="sec-title"><h2>People</h2><span>{{ people|length }} of {{ max }}</span></div>
-<div class="tm-people">{% for p in people %}<article class="glass tm-p"><div class="tm-av" aria-hidden="true">{{ p.name|first|upper }}</div><div class="min-w-0"><b class="truncate d-block">{{ p.name }}{% if p.me %} <small>(you)</small>{% endif %}</b>
+<div class="tp">
+<div class="tp-main">
+
+<section id="schedule" class="tp-sec" data-sync-url="{% url 'team_state' ws.pk %}" data-sig="{{ sig }}">
+  <div class="tp-h"><h2>Interview time</h2><span class="tp-tools"><button type="button" class="np-link" data-alarm-test>Test the alarm sound</button><button type="button" class="np-link" data-call-test>Hear an example call</button></span></div>
+
+  {% if scheduled and locked and not slots.0.missed %}<div class="tp-miss" style="margin-bottom:.8rem"><i data-lucide="calendar-x" width="18"></i><span><b>{{ scheduled|date:"l j F, H:i" }}</b> has passed. It cannot be rescheduled.{% if coord %} Set another time below.{% else %} The coordinator needs to set another time.{% endif %}</span></div>{% endif %}
+  {% for s in slots %}{% if forloop.counter == 2 %}<h3 class="tp-sub">Earlier times</h3>{% endif %}
+  <article class="tp-slot{% if forloop.first %} hero{% endif %} st-{{ s.state }}{% if s.locked %} locked{% endif %}{% if s.missed %} missed{% endif %}" data-slot="{{ s.id }}">
+    <header class="tp-top">
+      <div class="tp-when"><span class="tp-eyebrow">{% if s.missed %}Missed{% elif s.locked %}Locked in{% elif s.state == 'cancelled' %}Cancelled{% elif s.ai %}Picked by the AI{% else %}Proposed by {{ s.by }}{% endif %}</span>
+        <b>{{ s.starts }}</b>
+        <div class="tp-chips"><span class="chip {% if s.state == 'cancelled' or s.missed %}bad{% elif s.locked %}ok{% elif s.counting %}soft{% endif %}">{{ s.label }}</span><span class="chip">{{ s.yes }} free &middot; {{ s.no }} busy{% if s.wait %} &middot; {{ s.wait }} waiting{% endif %}</span></div></div>
+      {% if s.counting and not s.missed %}<div class="cd" data-cd data-to="{{ s.iso }}" data-from="{{ s.from }}" role="timer" aria-label="Time left until {{ s.starts }}"></div>{% endif %}
+    </header>
+
+    {% if s.note %}<p class="tp-note">{% if s.ai %}<i data-lucide="sparkles" width="14"></i>{% endif %}{{ s.note }}</p>{% endif %}
+
+    <ul class="tp-who">{% for w in s.who %}<li class="{% if w.vote == 'yes' %}yes{% elif w.vote == 'no' %}no{% endif %}"><span class="tp-av" aria-hidden="true">{{ w.name|first|upper }}</span><span class="tp-nm">{{ w.name }}</span><small>{% if w.vote == 'yes' %}Free{% elif w.vote == 'no' %}Busy{% else %}No answer{% endif %}{% if w.times %} &middot; free {{ w.times|join:' or ' }}{% endif %}</small></li>{% endfor %}</ul>
+
+    {% if s.code and not s.missed %}<div class="tp-room"><div><span class="tp-eyebrow">Room ID</span><b class="tp-code" id="code-{{ s.id }}">{{ s.code }}</b></div>
+      <div class="tp-room-act"><button type="button" class="btn sm" data-copy="#code-{{ s.id }}"><i data-lucide="copy" width="14"></i>Copy</button>{% if s.join %}<a class="btn sm solid" href="{{ s.join }}"><i data-lucide="door-open" width="14"></i>{% if coord %}Open the room{% else %}Join the room{% endif %}</a>{% endif %}</div>
+      <p>Everyone on the team has this ID. Anyone can join with it, even if they missed the message. You check your camera first, then wait in the lobby.</p></div>{% endif %}
+
+    {% if s.missed %}<div class="tp-miss"><i data-lucide="calendar-x" width="18"></i><span>Nobody opened this interview in time. A missed interview <b>cannot be rescheduled</b>.{% if coord %} Set another time below.{% else %} The coordinator needs to set another time.{% endif %}</span></div>
+    {% elif s.state == 'open' or s.state == 'proceed' %}
+      {% if s.locked %}<div class="tp-lock"><i data-lucide="lock" width="16"></i><span>{% if s.mine == 'yes' %}You are free, and this time is locked in.{% else %}This time is locked in.{% endif %} Nobody can switch to busy now. If something comes up, tell the team in the chat.</span></div>
+      {% elif not s.past %}<form method="post" action="{% url 'team_vote' ws.pk s.id %}" class="tp-vote">{% csrf_token %}<span class="tp-q">{% if s.mine == 'yes' %}You said you are free.{% elif s.mine == 'no' %}You said you are busy.{% elif coord and s.by == me_name %}You set this time, so you are free.{% else %}Are you free then?{% endif %}</span><button class="btn sm solid" name="vote" value="yes" {% if s.mine == 'yes' %}disabled{% endif %}>I am free</button><button class="btn sm" name="vote" value="no" {% if s.mine == 'no' %}disabled{% endif %}>I am busy</button></form>{% endif %}
+    {% endif %}
+
+    {% if s.needs_times %}<form method="post" action="{% url 'team_times' ws.pk s.id %}" class="tp-times" data-times>{% csrf_token %}<label><b>When are you free instead?</b><small>Add up to three times. Everyone can give different times; the AI picks the one that works for most people and sends it to the team to approve.</small></label>
+      <div class="tp-dt" data-time-rows><input class="field" type="datetime-local" name="when" required aria-label="A time you are free"></div>
+      <div class="tp-dt"><button type="button" class="btn sm" data-add-time>Add another time</button><button class="btn sm solid">Send my times</button></div></form>{% endif %}
+
+    {% if s.can_proceed or s.can_pick %}<div class="tp-coord"><small>{% if s.state == 'cancelled' %}You can wait for the AI, or go ahead now with the people who are free.{% else %}Some people are busy. You can still go ahead with the people who are free.{% endif %}</small><div class="tp-dt">
+      {% if s.can_proceed %}<form method="post" action="{% url 'team_proceed' ws.pk s.id %}" onsubmit="return confirm('Go ahead at this time without the people who are busy?')">{% csrf_token %}<button class="btn sm solid">Continue without them</button></form>{% endif %}
+      {% if s.can_pick %}<form method="post" action="{% url 'team_pick' ws.pk s.id %}">{% csrf_token %}<button class="btn sm"><i data-lucide="sparkles" width="14"></i>Let the AI pick the best time now</button></form>{% endif %}</div></div>{% endif %}
+  </article>
+  {% empty %}<div class="tp-empty"><i data-lucide="calendar-clock" width="26"></i><b>No time set yet</b><span>{% if coord %}Pick a date and time below. Everyone is asked straight away.{% else %}The coordinator sets the time and you are notified as soon as they do.{% endif %}</span></div>{% endfor %}
+
+  {% if coord %}<form method="post" action="{% url 'team_slot' ws.pk %}" class="tp-set"><div><b>{% if slots %}Set another time{% else %}Set a time{% endif %}</b><small>Everyone else is notified and asked if they are free. You are not notified about your own time. When all of them say yes, the time is locked in and a room ID is sent to everyone.</small></div>
+    <div class="tp-dt"><input class="field" type="date" name="date" required aria-label="Date"><input class="field" type="time" name="time" required aria-label="Time">{% csrf_token %}<button class="btn solid"><i data-lucide="send" width="15"></i>Send to the team</button></div></form>{% endif %}
+</section>
+
+<section class="tp-sec"><div class="tp-h"><h2>People</h2><span>{{ people|length }} of {{ max }}</span></div>
+<div class="tp-people">{% for p in people %}<article class="tp-p"><span class="tp-av lg" aria-hidden="true">{{ p.name|first|upper }}</span><div class="min-w-0"><b class="truncate d-block">{{ p.name }}{% if p.me %} <small>(you)</small>{% endif %}</b>
 <small>{{ p.role }}{% if p.status == 'invited' %} &middot; waiting for them to accept{% endif %}{% if p.email and p.status == 'invited' %} &middot; {{ p.email }}{% endif %}</small>
 <p>{% if p.part %}{{ p.part }}{% elif p.status == 'invited' %}Has not joined yet.{% else %}No part written yet.{% endif %}</p></div>
-<div class="tm-side">{% if p.status == 'accepted' %}<span class="chip">{{ p.tasks }} task{{ p.tasks|pluralize }}</span>{% endif %}{% if coord and p.id %}<form method="post" action="{% url 'team_remove' ws.pk p.id %}" onsubmit="return confirm('Remove this person from the team?')">{% csrf_token %}<button class="btn sm danger">Remove</button></form>{% endif %}</div></article>{% endfor %}</div>
-{% if coord %}{% if room > 0 %}<form method="post" action="{% url 'team_invite' ws.pk %}" class="glass tm-form"><label for="emails"><b>Invite teammates</b><small>One email per line. You can add {{ room }} more. They see the invitation in their ReadyWise notifications when they sign in with that email.</small></label>
+<div class="tp-side">{% if p.status == 'accepted' %}<span class="chip">{{ p.tasks }} task{{ p.tasks|pluralize }}</span>{% endif %}{% if coord and p.id %}<form method="post" action="{% url 'team_remove' ws.pk p.id %}" onsubmit="return confirm('Remove this person from the team?')">{% csrf_token %}<button class="btn sm danger">Remove</button></form>{% endif %}</div></article>{% endfor %}</div>
+{% if coord %}{% if room > 0 %}<form method="post" action="{% url 'team_invite' ws.pk %}" class="tp-card"><label for="emails"><b>Invite teammates</b><small>One email per line. You can add {{ room }} more. They see the invitation in their ReadyWise notifications when they sign in with that email.</small></label>
 <textarea class="field" id="emails" name="emails" rows="2" placeholder="ada@gmail.com&#10;kola@gmail.com" required></textarea>{% csrf_token %}<button class="btn solid"><span class="bl">Send invitations</span><span class="bs">Invite</span></button></form>{% else %}<p class="text-sm" style="color:var(--mut)">The team is full ({{ max }} people).</p>{% endif %}{% endif %}</section>
 
-<section class="tm-sec"><div class="sec-title"><h2>Your part</h2></div>
-<form method="post" action="{% url 'team_part' ws.pk %}" class="glass tm-form"><label for="part"><b>What will you present or cover?</b><small>For example: the market and the numbers, the product demo, the technical choices. Your tasks and the questions you get follow this.</small></label>
+<section class="tp-sec"><div class="tp-h"><h2>Your part</h2></div>
+<form method="post" action="{% url 'team_part' ws.pk %}" class="tp-card"><label for="part"><b>What will you present or cover?</b><small>For example: the market and the numbers, the product demo, the technical choices. Your tasks and the questions you get follow this.</small></label>
 <textarea class="field" id="part" name="part" rows="3" maxlength="900" placeholder="e.g. I cover the market size, pricing and go-to-market.">{{ my_part }}</textarea>{% csrf_token %}<button class="btn solid">Save my part</button></form></section>
 
-<section class="tm-sec"><div class="sec-title"><h2>Prep tasks</h2></div>
-<div class="glass tm-form"><p class="text-sm">{% if has_plan %}Open tasks are shared out by what each person presents. {{ shared }} shared task{{ shared|pluralize }} (such as practice interviews) belong to the whole team. Everyone sees their own on the <a href="{% url 'tasks' %}">Tasks page</a>.{% else %}Once the coordinator generates the plan, the tasks are split between everyone automatically.{% endif %}</p>
+<section class="tp-sec"><div class="tp-h"><h2>Prep tasks</h2></div>
+<div class="tp-card"><p class="text-sm">{% if has_plan %}Open tasks are shared out by what each person presents. {{ shared }} shared task{{ shared|pluralize }} (such as practice interviews) belong to the whole team. Everyone sees their own on the <a href="{% url 'tasks' %}">Tasks page</a>.{% else %}Once the coordinator generates the plan, the tasks are split between everyone automatically.{% endif %}</p>
 {% if coord and has_plan %}<form method="post" action="{% url 'team_split' ws.pk %}">{% csrf_token %}<button class="btn"><span class="bl">Share the tasks out again</span><span class="bs">Re-share tasks</span></button></form>{% endif %}</div></section>
+</div>
 
-<section class="tm-sec" id="schedule" data-sync-url="{% url 'team_state' ws.pk %}" data-sig="{{ sig }}"><div class="sec-title"><h2>Practice interview time</h2>{% if scheduled and locked %}<span>Passed</span>{% elif scheduled %}<span>Confirmed</span>{% endif %}<button type="button" class="np-link" data-alarm-test>Test the alarm sound</button><button type="button" class="np-link" data-call-test>Hear an example call</button></div>
-<p class="tm-how">{% if coord %}You set the time and everyone on the team is notified. When a teammate says they are free, a countdown starts and an alarm rings when it is time. If more people are busy than free, the AI cancels it, asks everyone when they are free and suggests the time that works best. You can always carry on without the people who are busy.{% else %}The coordinator sets the time and you are notified. Say if you are free; the countdown starts and an alarm rings when it is time. If you are busy, tell us when you are free and the AI finds the time that works best for the team.{% endif %}</p>
-{% if scheduled and locked %}<div class="glass tm-ok tm-passed"><i data-lucide="calendar-x" width="18"></i><span><b>{{ scheduled|date:"l j F, H:i" }}</b> has passed, so the practice interview cannot be started. {% if coord %}Set a new time below.{% else %}The coordinator needs to set a new time.{% endif %}</span></div>
-{% elif scheduled %}<div class="glass tm-ok"><i data-lucide="calendar-check" width="18"></i><span><b>{{ scheduled|date:"l j F, H:i" }}</b> is confirmed for the practice interview. It is on your calendar.</span></div>{% endif %}
-<div class="tm-slots">{% for s in slots %}
-<article class="glass ts st-{{ s.state }}{% if s.chosen %} on{% endif %}" data-slot="{{ s.id }}">
-  <header class="ts-top"><div><b class="ts-when">{{ s.starts }}</b>
-    <div class="ts-chips"><span class="chip {% if s.state == 'cancelled' %}bad{% elif s.chosen or s.state == 'proceed' %}ok{% elif s.counting %}soft{% endif %}">{{ s.label }}</span>{% if s.ai %}<span class="chip soft"><i data-lucide="sparkles" width="11"></i>Picked by the AI</span>{% endif %}<span class="chip">{{ s.yes }} free, {{ s.no }} busy{% if s.wait %}, {{ s.wait }} waiting{% endif %}</span></div></div>
-    {% if s.counting %}<div class="cd" data-cd data-to="{{ s.iso }}" data-from="{{ s.from }}" role="timer" aria-label="Time left until {{ s.starts }}"></div>{% endif %}</header>
-  {% if s.note %}<p class="ts-note">{% if s.ai %}<i data-lucide="sparkles" width="14"></i>{% endif %}{{ s.note }}</p>{% endif %}
-  <div class="tm-who">{% for w in s.who %}<span class="chip {% if w.vote == 'yes' %}ok{% elif w.vote == 'no' %}bad{% endif %}">{{ w.name }}: {% if w.vote == 'yes' %}free{% elif w.vote == 'no' %}busy{% else %}no answer{% endif %}{% if w.times %} &middot; free {{ w.times|join:' or ' }}{% endif %}</span>{% endfor %}</div>
-  {% if s.state == 'open' or s.state == 'proceed' %}<form method="post" action="{% url 'team_vote' ws.pk s.id %}" class="tm-vote">{% csrf_token %}<span class="tm-q">{% if s.mine == 'yes' %}You said you are free.{% elif s.mine == 'no' %}You said you are busy.{% else %}Are you free then?{% endif %}</span><button class="btn sm solid" name="vote" value="yes" {% if s.mine == 'yes' %}disabled{% endif %}>I am free</button><button class="btn sm" name="vote" value="no" {% if s.mine == 'no' %}disabled{% endif %}>I am busy</button></form>{% endif %}
-  {% if s.needs_times %}<form method="post" action="{% url 'team_times' ws.pk s.id %}" class="ts-times" data-times>{% csrf_token %}<label><b>When are you free instead?</b><small>Add up to three times. Everyone can give different times; the AI picks the one that works for most people and sends it to the team to approve.</small></label>
-    <div class="tm-dt" data-time-rows><input class="field" type="datetime-local" name="when" required aria-label="A time you are free"></div>
-    <div class="tm-dt"><button type="button" class="btn sm" data-add-time>Add another time</button><button class="btn sm solid">Send my times</button></div></form>{% endif %}
-  {% if s.can_proceed or s.can_pick %}<div class="ts-coord"><small>{% if s.state == 'cancelled' %}You can wait for the AI, or go ahead now with the people who are free.{% else %}Some people are busy. You can still go ahead with the people who are free.{% endif %}</small><div class="tm-dt">
-    {% if s.can_proceed %}<form method="post" action="{% url 'team_proceed' ws.pk s.id %}" onsubmit="return confirm('Go ahead at this time without the people who are busy?')">{% csrf_token %}<button class="btn sm solid">Continue without them</button></form>{% endif %}
-    {% if s.can_pick %}<form method="post" action="{% url 'team_pick' ws.pk s.id %}">{% csrf_token %}<button class="btn sm"><i data-lucide="sparkles" width="14"></i>Let the AI pick the best time now</button></form>{% endif %}</div></div>{% endif %}
-</article>{% empty %}<p class="text-sm" style="color:var(--mut)">No time proposed yet.</p>{% endfor %}</div>
-{% if coord %}<form method="post" action="{% url 'team_slot' ws.pk %}" class="glass tm-form tm-when"><label><b>Set a time</b><small>Everyone on the team is notified straight away and asked if they are free.</small></label>
-<div class="tm-dt"><input class="field" type="date" name="date" required aria-label="Date"><input class="field" type="time" name="time" required aria-label="Time">{% csrf_token %}<button class="btn solid">Send to the team</button></div></form>
-{% else %}<p class="text-sm" style="color:var(--mut);margin-top:.7rem">Only the coordinator sets the time. You are notified as soon as they do.</p>{% endif %}</section>
+<aside class="tp-chat" id="chat" data-url="{% url 'team_chat' ws.pk %}" aria-label="Team chat">
+  <header class="tpc-h"><div><b>Team chat</b><small>{{ n_people }} people. Agree on the time here.</small></div><span class="tpc-live" title="Updates every few seconds"><i></i>Live</span></header>
+  <div class="tpc-list" id="chat-list" role="log" aria-live="polite"></div>
+  <div class="tpc-quick" aria-label="Quick replies"><button type="button" data-q="I am free at that time.">I am free</button><button type="button" data-q="Can we do it a bit later?">Later?</button><button type="button" data-q="I am free after 5pm.">After 5pm</button><button type="button" data-q="Which day works for everyone?">Which day?</button></div>
+  <form class="tpc-form" id="chat-form" autocomplete="off"><textarea id="chat-in" rows="1" maxlength="1000" placeholder="Write to your team" aria-label="Message to your team"></textarea><button class="btn solid" aria-label="Send"><i data-lucide="send" width="16"></i></button></form>
+</aside>
+</div>
+{{ chat|json_script:"chat-init" }}
+<script src="{% static 'js/team-chat.js' %}" defer></script>
 <script>document.addEventListener("DOMContentLoaded",()=>{const box=document.getElementById("schedule");if(!box)return;
   document.querySelectorAll("[data-add-time]").forEach(b=>b.addEventListener("click",()=>{const rows=b.closest("form").querySelector("[data-time-rows]");if(rows.children.length>=3){b.disabled=true;return}const i=document.createElement("input");i.className="field";i.type="datetime-local";i.name="when";i.setAttribute("aria-label","Another time you are free");rows.appendChild(i);i.focus();if(rows.children.length>=3)b.disabled=true}));
-  let sig=box.dataset.sig;const busy=()=>box.querySelector("input:focus")||[...box.querySelectorAll("input[type=datetime-local]")].some(i=>i.value);
+  document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",()=>{const t=document.querySelector(b.dataset.copy).textContent.trim();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{b.lastChild.textContent=" Copied";setTimeout(()=>b.lastChild.textContent=" Copy",1600)},()=>prompt("Room ID",t))}));
+  let sig=box.dataset.sig;const busy=()=>box.querySelector("input:focus")||[...box.querySelectorAll("input[type=datetime-local],input[type=date],input[type=time]")].some(i=>i.value);
   setInterval(async()=>{if(document.hidden||busy())return;try{const r=await fetch(box.dataset.syncUrl,{headers:{Accept:"application/json"}});if(!r.ok)return;const d=await r.json();if(d.sig!==sig)location.reload()}catch(e){}},8000);
-  const nxt=document.querySelector("[data-cd]");if(nxt&&window.RW&&RW.tickCountdowns)RW.tickCountdowns();});</script>
+  if(window.RW&&RW.tickCountdowns)RW.tickCountdowns();});</script>
 {% endblock %}

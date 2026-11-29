@@ -297,3 +297,12 @@
 .cl-btn.no svg{background:var(--bad)}.cl-btn.yes svg{background:var(--ok);animation:alshake .9s ease-in-out infinite}
 .cl-btn:focus-visible{outline:2px solid var(--b1);outline-offset:3px;border-radius:14px}
 @media(prefers-reduced-motion:reduce){.cl-av i,.cl-btn.yes svg{animation:none}}
+
+/* a time that is locked in: the request is done, the room ID is shown */
+.np-lock{display:flex;gap:.6rem;align-items:flex-start;margin:.4rem 0;padding:.55rem .7rem;border-radius:var(--r3);background:var(--ok-bg);color:var(--ok);font-size:.84rem}
+.np-lock b{display:block;line-height:1.35}
+.np-done{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--ok);color:var(--on-b1,#fff);font-weight:700;font-size:.8rem;animation:npPop .4s ease-out}
+.np-code{margin-top:.15rem;color:var(--ink2)}
+.np-code code{font:600 .95rem ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;color:var(--ink)}
+@keyframes npPop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){.np-done{animation:none}}

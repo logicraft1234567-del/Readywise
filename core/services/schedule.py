@@ -1,4 +1,4 @@
-"""When is an interview 'passed'? Once its agreed time has gone, the practice room is closed and the only way forward is to reschedule.
+"""When is an interview 'passed'? Once its agreed time has gone, the practice room is closed for good. A missed interview is never moved: the only way forward is to set another time.
 
 A team has an agreed time (Workspace.scheduled_at). A solo workspace only has the interview date. General preparation has neither, so it never closes.
 """
@@ -23,12 +23,12 @@ def status(ws, now=None, today=None):
 
 def passed(ws, now=None): return status(ws, now)["passed"]
 
-CLOSED = "This interview was scheduled for {when} and that time has passed, so it cannot be started now. Reschedule it to practise."
+CLOSED = "This interview was scheduled for {when} and that time has passed, so it cannot be started now. It cannot be rescheduled: set another time to practise."
 
 
 def missed(ws, now=None, today=None, days=14):
     """A scheduled interview that went by without being taken, for the bell (like a missed call). None when it was taken, is not due yet or is older than two weeks.
-    Returns {"key", "when", "timed"}: the key changes when the interview is rescheduled, so a second miss is a new notification."""
+    Returns {"key", "when", "timed"}: the key changes when another time is set, so a second miss is a new notification."""
     from ..models import Session
     sc = status(ws, now, today)
     if not sc["passed"]: return None

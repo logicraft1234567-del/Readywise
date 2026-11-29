@@ -61,7 +61,7 @@ def test_a_time_is_confirmed_when_everyone_says_yes(client, setup):
     n = c.get("/notifications/").json(); assert any("set a time" in i["title"] and i["cat"] == "schedule" for i in n["items"])   # the teammate is told
     c.post(f"/w/{ws.pk}/team/vote/{s.pk}/", {"vote": "yes"}); ws.refresh_from_db(); s.refresh_from_db()
     assert s.chosen and ws.scheduled_at and ws.date.isoformat() == day
-    assert "is confirmed" in client.get(f"/w/{ws.pk}/team/").content.decode()
+    page = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "Locked in" in page and s.room_code.startswith("RW-") and s.room_code in page
 
 def test_the_new_interview_flow_asks_about_teammates_for_pitch_and_hackathon_only(client, setup):
     from core.views import interview_config
@@ -138,8 +138,9 @@ def test_more_busy_than_free_cancels_and_the_ai_picks_the_best_time_from_differe
     u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com", "Kola"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws)
     assert _vote(ck, ws, s, "no").status_code == 200; s.refresh_from_db(); assert s.state == "open"   # 1 free, 1 busy: not yet more busy than free
     r = _vote(ca, ws, s, "no"); s.refresh_from_db(); assert s.state == "cancelled" and "cancelled" in r.json()["message"] and r.json()["needs_times"]   # 2 busy, 1 free
-    for c in (ck, ca, client):
+    for c in (ck, ca):   # the coordinator fixed this time, so the bell says nothing to them about it (the team page does)
         n = c.get("/notifications/").json(); assert any(i["type"] == "slot" and i["slot"]["state"] == "cancelled" for i in n["items"]) and not n["alarms"]
+    assert not [i for i in client.get("/notifications/").json()["items"] if i["type"] == "slot"]
     d1, d2 = _when(5, "15:00"), _when(5, "15:30"); ck.post(f"/w/{ws.pk}/team/times/{s.pk}/", {"when": d1}, HTTP_X_REQUESTED_WITH="XMLHttpRequest"); s.refresh_from_db(); assert s.state == "cancelled"   # Ada has not answered yet
     r = ca.post(f"/w/{ws.pk}/team/times/{s.pk}/", {"when": [d2, _when(6, "09:00")]}, HTTP_X_REQUESTED_WITH="XMLHttpRequest"); assert r.status_code == 200 and r.json()["picked"]
     s.refresh_from_db(); new = ws.slots.get(ai=True); assert s.state == "replaced" and new.parent_id == s.pk and new.state == "open" and not new.chosen
@@ -153,7 +154,7 @@ def test_the_coordinator_can_continue_without_the_busy_people(client, setup):
     u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws)
     _vote(ck, ws, s, "no"); _vote(ca, ws, s, "no"); s.refresh_from_db(); assert s.state == "cancelled"
     assert ck.post(f"/w/{ws.pk}/team/proceed/{s.pk}/", HTTP_X_REQUESTED_WITH="XMLHttpRequest").status_code == 404   # only the coordinator
-    n = [i for i in client.get("/notifications/").json()["items"] if i["type"] == "slot"][0]; assert n["slot"]["can_proceed"]
+    assert team.slot_view(s, u)["can_proceed"]   # the coordinator does this from the team page
     r = client.post(f"/w/{ws.pk}/team/proceed/{s.pk}/", HTTP_X_REQUESTED_WITH="XMLHttpRequest"); assert r.status_code == 200
     s.refresh_from_db(); ws.refresh_from_db(); assert s.state == "proceed" and s.chosen and s.countdown_from and ws.scheduled_at == s.starts
     assert client.get("/notifications/").json()["alarms"] and not ck.get("/notifications/").json()["alarms"]   # it rings for the coordinator, not for the people who said busy
@@ -169,8 +170,8 @@ def test_no_pick_without_times_and_the_coordinator_can_ask_the_ai_now(client, se
 
 def test_team_page_and_bell_render_the_schedule(client, setup):
     u, _ = setup; ws = pitch(u); k, m, ck = member(ws, "kola@gmail.com"); a, m2, ca = member(ws, "ada@gmail.com", "Ada"); s = _slot(client, ws); _vote(ck, ws, s, "yes")
-    h = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "data-cd" in h and "Countdown running" in h and "Test the alarm sound" in h and "Set a time" in h
-    h = ck.get(f"/w/{ws.pk}/team/").content.decode(); assert "Only the coordinator sets the time" in h and "Set a time" not in h
+    h = client.get(f"/w/{ws.pk}/team/").content.decode(); assert "data-cd" in h and "Countdown running" in h and "Test the alarm sound" in h and "Send to the team" in h and 'id="chat"' in h
+    h = ck.get(f"/w/{ws.pk}/team/").content.decode(); assert "Send to the team" not in h and 'id="chat"' in h and "Open the room" not in h
     assert client.get(f"/w/{ws.pk}/team/state/").json()["sig"]
 
 def test_notifications_are_grouped_by_category(client, setup):

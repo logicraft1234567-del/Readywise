@@ -327,7 +327,7 @@ def workspace(request, pk):
              "has_tasks": bool(tasks), "researched": researched, "plan_url": f"/w/{ws.pk}/plan/", "panel": [i.name for i in ws.panel.all()]}
     left = (ws.date - date.today()).days if ws.date and not ws.general else None
     sched = schedule.status(ws)
-    return render(request, "core/workspace.html", {"sched": sched, "locked": sched["passed"], "team_ws": lobby.is_team(ws), "is_coord": team.is_coordinator(request.user, ws), "team_n": team.size(ws), "team_kind": True, "doc_list": agents.doc_checklist(ws), "needs_size": bool((ws.allocation or {}).get("needs_choice")), "ws": ws, "r": ws.research or {}, "findings": ws.findings.all(), "panel": ws.panel.all(), "mode": mode, "mode_why": mode_why, "kind_label": pf["label"],
+    return render(request, "core/workspace.html", {"live": _live_slot(ws, request.user), "sched": sched, "locked": sched["passed"], "team_ws": lobby.is_team(ws), "is_coord": team.is_coordinator(request.user, ws), "team_n": team.size(ws), "team_kind": True, "doc_list": agents.doc_checklist(ws), "needs_size": bool((ws.allocation or {}).get("needs_choice")), "ws": ws, "r": ws.research or {}, "findings": ws.findings.all(), "panel": ws.panel.all(), "mode": mode, "mode_why": mode_why, "kind_label": pf["label"],
         "journey": journey, "journey_next": nxt, "jdata": jdata, "days_left": left, "tasks": tasks, "plan": [planner.card(t, ws, date.today()) for t in tasks], "ready": ready, "sessions": sessions, "today": date.today(),
         "rs_ui": {"kind": ws.kind, "title": pf["anim"]["title"], "sig": pf["anim"]["sig"], "colors": pf["anim"]["c"], "speed": pf["anim"]["speed"], "steps": kinds.research_steps(ws.kind), "name": ws.company or ws.title,
                   "job": f"/w/{ws.pk}/job/", "run": f"/w/{ws.pk}/research/", "running": ws.job_state == "running"}, "plan_steps": kinds.research_steps(ws.kind)[:-2]})
@@ -410,7 +410,8 @@ def team_page(request, pk):
         people.append({"id": m.pk, "name": m.name or m.email, "email": m.email, "role": "Teammate", "part": m.part, "me": m.user_id == request.user.id, "tasks": open_(m.user) if m.user else 0, "status": m.status})
     shared = ws.tasks.filter(done=False, assignee=None).count(); my_part = (ws.details or {}).get("coordinator_part", "") if coord else (me.part if me else "")
     return render(request, "core/team.html", {"ws": ws, "coord": coord, "people": people, "my_part": my_part, "slots": _slot_views(ws, request.user), "sig": team.signature(ws),
-                                              "room": team.MAX_TEAM - team.size(ws), "max": team.MAX_TEAM, "shared": shared, "has_plan": ws.tasks.exists(), "kind": kinds.profile(ws.kind)["label"], "scheduled": ws.scheduled_at, "locked": schedule.passed(ws)})
+                                              "room": team.MAX_TEAM - team.size(ws), "max": team.MAX_TEAM, "shared": shared, "has_plan": ws.tasks.exists(), "kind": kinds.profile(ws.kind)["label"], "scheduled": ws.scheduled_at, "locked": schedule.passed(ws),
+                                              "live": _live_slot(ws, request.user), "chat": team.chat_items(ws, request.user), "me_name": team.display(request.user), "n_people": len(team.people(ws)), "ready_plan": ws.tasks.exists()})
 
 @login_required
 @require_POST
@@ -446,6 +447,11 @@ def team_split(request, pk):
 def _slot_views(ws, user):
     for s in ws.slots.filter(state__in=("open", "proceed")): team.sync(s)   # cancels, starts countdowns and lets a time go ahead before it is drawn
     return [team.slot_view(s, user) for s in ws.slots.exclude(state="replaced").order_by("-created")[:8]]
+
+def _live_slot(ws, user):
+    """The confirmed time (with its room ID) the team is working towards, as the page draws it, or None."""
+    s = ws.slots.filter(chosen=True).exclude(room_code="").order_by("-id").first()
+    return team.slot_view(s, user) if s else None
 
 def _xhr(request): return request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
@@ -577,6 +583,8 @@ def calendar_page(request):
 @require_POST
 def new_session(request, pk):
     ws = mine(Workspace, request, pk)
+    if not team.is_coordinator(request.user, ws):   # only the coordinator opens the room; everybody else joins it with the room ID
+        messages.error(request, "Only the coordinator opens the interview room. Join it with the room ID you were sent."); return redirect("join")
     sc = schedule.status(ws)
     if sc["passed"]: messages.error(request, schedule.CLOSED.format(when=sc["when"])); return redirect(f"/w/{ws.pk}/#interview")
     if not ws.panel.exists(): panelplan.allocate(ws)
@@ -864,6 +872,17 @@ def room_lobby(request, pk):
 
 @login_required
 @require_POST
+def room_check(request, pk):
+    """The camera and microphone check passed on this device: the door to the lobby opens for this person."""
+    s = mine(Session, request, pk)
+    try: d = json.loads(request.body or b"{}")
+    except ValueError: d = {}
+    try: s = lobby.set_checked(s, request.user, bool(d.get("cam", True)), bool(d.get("mic", True)))
+    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
+    return JsonResponse(dict(lobby.state(s, request.user), ok=True))
+
+@login_required
+@require_POST
 def room_ready(request, pk):
     """A teammate checks in (ready=1) or takes it back (ready=0)."""
     s = mine(Session, request, pk)
@@ -883,17 +902,65 @@ def room_go(request, pk):
 
 @login_required
 @require_POST
-def ws_reschedule(request, pk):
-    """Moves a passed interview to a new day. A team picks a new time together on the team page instead, so everyone can say if they are free."""
+def ws_new_time(request, pk):
+    """A missed interview is never moved. For a solo candidate this sets a NEW interview date; a team sets a new time on the team page so everyone can say if they are free."""
     ws = mine(Workspace, request, pk, owner=True)
-    if lobby.is_team(ws): messages.error(request, "Pick the new time on the team page so everyone can say if they are free."); return redirect("team", pk=ws.pk)
+    if lobby.is_team(ws): messages.error(request, "Set the new time on the team page so everyone can say if they are free."); return redirect("team", pk=ws.pk)
     try: day = datetime.date.fromisoformat((request.POST.get("date") or "").strip())
     except ValueError: messages.error(request, "Pick the new date."); return redirect(f"/w/{ws.pk}/#interview")
     if day < timezone.localdate(): messages.error(request, "Pick today or a day in the future."); return redirect(f"/w/{ws.pk}/#interview")
     ws.date = day; ws.scheduled_at = None; ws.save(update_fields=["date", "scheduled_at"])
-    try: logic.adjust_plan(ws)   # missed tasks are spread over the days that are left
+    try: logic.adjust_plan(ws)   # tasks that were missed are spread over the days that are left
     except Exception: pass
-    messages.success(request, f"Rescheduled to {day:%A %d %B}. You can start the practice interview again."); return redirect(f"/w/{ws.pk}/#interview")
+    messages.success(request, f"New interview date set: {day:%A %d %B}. The one that was missed stays missed."); return redirect(f"/w/{ws.pk}/#interview")
+
+
+# ---------- group chat ----------
+@login_required
+def team_chat(request, pk):
+    """The team chat: GET returns the messages after ?after=<id>, POST sends one."""
+    ws = mine(Workspace, request, pk)
+    if request.method == "POST":
+        try: m = team.post_message(ws, request.user, request.POST.get("text", ""))
+        except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
+        return JsonResponse({"ok": True, "id": m.id})
+    try: after = int(request.GET.get("after") or 0)
+    except ValueError: after = 0
+    return JsonResponse({"items": team.chat_items(ws, request.user, after), "n": len(team.people(ws))})
+
+
+# ---------- the room ID ----------
+@login_required
+def join_page(request):
+    """Type the room ID the coordinator's confirmed time gave you."""
+    if request.method == "POST":
+        code = team.clean_code(request.POST.get("code", ""))
+        if not code: messages.error(request, "A room ID looks like RW-K7M-4QX. Check it and try again."); return redirect("join")
+        return redirect("join_code", code=code)
+    mine_ = [team.slot_view(s, request.user) for s in TimeSlot.objects.filter(workspace__in=team.workspaces_for(request.user), chosen=True).exclude(room_code="").select_related("workspace").order_by("-starts")[:6]]
+    return render(request, "core/join.html", {"slots": [x for x in mine_ if not x["missed"]], "code": request.GET.get("code", "")})
+
+@login_required
+def join_code(request, code):
+    """Resolves a room ID: opens the interview room (device check first, then the lobby) for a member of that team."""
+    slot = team.slot_for_code(code, request.user)
+    if not slot: messages.error(request, "That room ID does not match an interview you are on. It may be an older time that was replaced."); return redirect("join")
+    ws = slot.workspace; coord = team.is_coordinator(request.user, ws); view = team.slot_view(slot, request.user)
+    if view["missed"]: messages.error(request, "That interview was missed and cannot be rescheduled. The coordinator can set another time."); return redirect("team", pk=ws.pk)
+    s = ws.sessions.filter(status="open", started_at__gte=slot.created).order_by("-id").first()
+    if s: return redirect("room", pk=s.pk)
+    if coord:
+        if not ws.panel.exists(): panelplan.allocate(ws)
+        s = Session.objects.create(workspace=ws, mode=panelplan.choose_mode(ws)[0]); return redirect("room", pk=s.pk)
+    return render(request, "core/join_wait.html", {"ws": ws, "slot": view, "code": slot.room_code})
+
+@login_required
+def join_status(request, code):
+    """Polled by the waiting page: the room URL as soon as the coordinator has opened it."""
+    slot = team.slot_for_code(code, request.user)
+    if not slot: return JsonResponse({"open": False, "gone": True})
+    s = slot.workspace.sessions.filter(status="open", started_at__gte=slot.created).order_by("-id").first()
+    return JsonResponse({"open": bool(s), "url": f"/room/{s.pk}/" if s else ""})
 
 
 @login_required

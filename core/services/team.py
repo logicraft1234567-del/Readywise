@@ -1,13 +1,14 @@
 """Teams: the person who creates the interview is the COORDINATOR; up to four teammates (five people in all) are invited by email, accept from their own notifications, fill in their own part,
 share the same workspace and plan (the coordinator's plan is split between everyone), and agree one time for the practice interview."""
-import re
+import re, secrets
 from datetime import datetime, timedelta
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
 from django.db.models import Q
 from django.utils import timezone
-from ..models import PrepTask, TeamMember, TimeSlot, Workspace
+from ..models import PrepTask, TeamMember, TeamMessage, TimeSlot, Workspace
+from . import schedule as sched
 
 MAX_TEAM = 5   # the coordinator plus up to four teammates
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -133,6 +134,7 @@ def propose_slot(ws, user, starts, ai=False, note="", parent=None, votes=None):
     v.update(votes or {})
     s = TimeSlot.objects.create(workspace=ws, starts=starts, proposed_by=user, votes=v, ai=ai, note=note, parent=parent)
     s = sync(s)
+    say(ws, (f"The AI picked {_fmt(starts)}. {note}" if ai else f"{display(user)} proposed {_fmt(starts)} for the practice interview. Are you free? Say so in your notifications or on this page, and use this chat if you need to talk about it."))
     others = [u for u in people(ws) if u.id != user.id]
     if ai: _mail(people(ws), f"The AI found a better time: {ws.title}", f"{note}\n\nSuggested: {_fmt(starts)}. Open your ReadyWise notifications to approve it.")
     else: _mail(others, f"{display(user)} set a time for your practice interview", f"{display(user)} proposed {_fmt(starts)} for \"{ws.title}\". Open ReadyWise and say if you are free.")
@@ -140,6 +142,8 @@ def propose_slot(ws, user, starts, ai=False, note="", parent=None, votes=None):
 
 def vote_slot(slot, user, yes):
     if slot.state not in ("open", "proceed"): raise ValueError("This time is no longer open for answers.")
+    if slot.starts < _now() - timedelta(minutes=1): raise ValueError("This time has already passed. Ask the coordinator to set another time.")
+    if slot.chosen and not yes: raise ValueError("This time is locked in, so you can no longer say you are busy. Talk to your team in the group chat.")
     v = dict(slot.votes or {}); v[str(user.id)] = "yes" if yes else "no"; slot.votes = v; slot.save(update_fields=["votes"]); return sync(slot)
 
 def give_times(slot, user, times):
@@ -154,8 +158,56 @@ def _become_chosen(slot, state):
     ws = slot.workspace; ws.slots.exclude(pk=slot.pk).filter(state="open").update(state="replaced"); ws.slots.exclude(pk=slot.pk).update(chosen=False)
     slot.chosen = True; slot.state = state
     if not slot.countdown_from: slot.countdown_from = _now()
-    slot.save(update_fields=["chosen", "state", "countdown_from"])
+    fresh = not slot.room_code
+    if fresh: slot.room_code = new_code()
+    slot.save(update_fields=["chosen", "state", "countdown_from", "room_code"])
     local = timezone.localtime(slot.starts); ws.scheduled_at = slot.starts; ws.date = local.date(); ws.save(update_fields=["scheduled_at", "date"])
+    if fresh: announce_room(slot)
+
+def new_code():
+    """A room ID like RW-K7M-4QX (no letters that look alike). Unique among every time ever confirmed."""
+    alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    while True:
+        raw = "".join(secrets.choice(alphabet) for _ in range(6)); code = f"RW-{raw[:3]}-{raw[3:]}"
+        if not TimeSlot.objects.filter(room_code=code).exists(): return code
+
+def clean_code(text):
+    """What a person typed (any case, with or without the dashes or the RW) as the stored form, or "" when it cannot be a room ID."""
+    raw = re.sub(r"[^A-Z0-9]", "", (text or "").upper())
+    if raw.startswith("RW") and len(raw) == 8: raw = raw[2:]
+    return f"RW-{raw[:3]}-{raw[3:]}" if len(raw) == 6 else ""
+
+def slot_for_code(text, user):
+    """The confirmed time a room ID belongs to, when this person is on that team. None otherwise (a stranger learns nothing)."""
+    code = clean_code(text)
+    if not code: return None
+    s = TimeSlot.objects.filter(room_code=code, chosen=True).select_related("workspace").first()
+    return s if s and can_access(user, s.workspace) else None
+
+def announce_room(slot):
+    """The time is locked in: the room ID goes to every member by email and into the group chat (the bell shows it too)."""
+    ws = slot.workspace
+    why = "Everyone is free" if slot.state == "open" else "The coordinator is going ahead with the people who are free"
+    say(ws, f"{why} on {_fmt(slot.starts)}, so it is locked in. Room ID: {slot.room_code}. Use it on the Join with a code page if you lose the link.")
+    _mail(people(ws), f"Room ID for {ws.title}: {slot.room_code}", f"Your team interview is on {_fmt(slot.starts)}.\n\nRoom ID: {slot.room_code}\n\nOpen ReadyWise, choose Join with a code and type it in. You will check your camera and microphone first, then wait in the lobby for the rest of the team.")
+
+# ---------- group chat ----------
+CHAT_MAX = 1000
+
+def say(ws, text, user=None, kind="sys"):
+    return TeamMessage.objects.create(workspace=ws, user=user, text=text[:CHAT_MAX], kind=kind)
+
+def post_message(ws, user, text):
+    text = (text or "").strip()
+    if not can_access(user, ws): raise PermissionError
+    if not text: raise ValueError("Write a message first.")
+    if len(text) > CHAT_MAX: raise ValueError(f"Keep it under {CHAT_MAX} characters.")
+    return say(ws, text, user, "msg")
+
+def chat_items(ws, user, after=0, limit=80):
+    qs = ws.chat.filter(id__gt=after).select_related("user").order_by("-id")[:limit]
+    return [{"id": m.id, "kind": m.kind, "text": m.text, "name": display(m.user) if m.user else "ReadyWise", "me": bool(m.user_id and m.user_id == user.id), "time": timezone.localtime(m.created).strftime("%H:%M"),
+             "day": timezone.localtime(m.created).strftime("%a %d %b")} for m in reversed(list(qs))]
 
 def check_slot(slot):
     """Confirmed when every person on the team has said yes."""
@@ -182,7 +234,8 @@ def cancel(slot):
     slot.state = "cancelled"; slot.chosen = False
     slot.note = f"{n} of {len(c['people'])} people are busy and {y} are free, so this time was cancelled. Everyone is asked when they are free and the AI will pick the time that works for most."
     slot.save(update_fields=["state", "note", "chosen"])
-    _mail(c["people"], f"Cancelled: {slot.workspace.title} on {_fmt(slot.starts)}", slot.note + " Open ReadyWise and tell us when you are free.")
+    say(slot.workspace, f"{_fmt(slot.starts)} was cancelled: {n} busy and {y} free. Tell the team here when you are free, then add your times so the AI can pick the best one.")
+    _mail([u for u in c["people"] if slot.ai or u.id != slot.proposed_by_id], f"Cancelled: {slot.workspace.title} on {_fmt(slot.starts)}", slot.note + " Open ReadyWise and tell us when you are free.")
     return slot
 
 def _stamp(x):
@@ -259,7 +312,6 @@ def proceed(slot, user):
     if slot.starts <= _now(): raise ValueError("That time has already passed. Propose a new one.")
     v = dict(slot.votes or {}); v[str(user.id)] = "yes"; slot.votes = v; slot.save(update_fields=["votes"])
     _become_chosen(slot, "proceed"); c = counts(slot)
-    _mail(c["people"], f"Going ahead: {slot.workspace.title} on {_fmt(slot.starts)}", f"{display(user)} is going ahead on {_fmt(slot.starts)} with the people who are free.")
     return slot
 
 def ack_alarm(slot, user):
@@ -275,6 +327,10 @@ def alarms_for(user, now=None):
         out.append({"name": first, "caller": iv.name if iv else "Your ReadyWise coach", "caller_role": iv.position if iv else "", "slot": s.pk, "workspace_id": s.workspace_id, "title": s.workspace.title, "starts": timezone.localtime(s.starts).isoformat(), "ms": int((s.starts - now).total_seconds() * 1000), "label": _fmt(s.starts)})
     return out
 
+def _taken(slot):
+    """True when a session was opened for this time (the interview happened or is running)."""
+    return slot.workspace.sessions.filter(started_at__gte=slot.starts - timedelta(minutes=30)).exists()
+
 def slot_view(slot, user):
     """Everything the team page and the notifications need to draw one proposed time."""
     ws = slot.workspace; c = counts(slot); v = slot.votes or {}; alts = slot.alts or {}; mine = v.get(str(user.id)); coord = user.id == ws.user_id
@@ -286,12 +342,17 @@ def slot_view(slot, user):
     label = {"open": "Waiting for answers", "cancelled": "Cancelled", "proceed": "Going ahead", "replaced": "Replaced"}[slot.state] if slot.state in ("open", "cancelled", "proceed", "replaced") else slot.state
     if slot.state == "open" and slot.chosen: label = "Confirmed: everyone is free"
     elif slot.state == "open" and counting: label = "Countdown running"
+    ran = slot.chosen and sched.GRACE + slot.starts < _now()
+    missed = bool(ran and not _taken(slot))
+    if missed: label = "Missed: set another time"
+    elif slot.state == "open" and not slot.chosen and slot.starts < _now(): label = "Time passed"
     needs_times = slot.state in ("cancelled",) and not alts.get(str(user.id)) and slot.starts > _now() - timedelta(days=30) and not slot.children.exists()
     if slot.state == "open" and mine == "no" and not alts.get(str(user.id)): needs_times = True
     return {"id": slot.id, "ws": ws.pk, "ws_title": ws.title, "starts": timezone.localtime(slot.starts).strftime("%a %d %b, %H:%M"), "iso": timezone.localtime(slot.starts).isoformat(), "from": slot.countdown_from.isoformat() if slot.countdown_from else None,
             "state": slot.state, "label": label, "chosen": slot.chosen, "ai": slot.ai, "note": slot.note, "mine": mine, "coord": coord, "counting": counting, "needs_times": needs_times,
             "who": who, "yes": len(c["yes"]), "no": len(c["no"]), "wait": len(c["wait"]), "total": len(c["people"]), "can_proceed": coord and slot.state in ("open", "cancelled") and slot.starts > _now() and len(c["no"]) >= 1,
-            "can_pick": coord and slot.state == "cancelled" and not slot.children.exists() and any(alts.values()), "by": display(slot.proposed_by), "answered": mine is not None}
+            "can_pick": coord and slot.state == "cancelled" and not slot.children.exists() and any(alts.values()), "by": display(slot.proposed_by), "answered": mine is not None,
+            "code": slot.room_code if slot.chosen else "", "locked": bool(slot.chosen), "missed": missed, "past": slot.starts < _now(), "join": f"/join/{slot.room_code}/" if slot.chosen and slot.room_code and not missed else ""}
 
 def signature(ws):
     """A short fingerprint of the schedule so the page can tell when somebody else changed something."""
@@ -307,11 +368,13 @@ def schedule_notes(user):
         if s.state in ("open", "proceed") and s.starts < _now() - RING_WINDOW: continue
         if s.state == "cancelled" and s.created < recent and not s.children.exists(): continue
         d = slot_view(s, user); ws = s.workspace
+        if s.proposed_by_id == user.id and not s.ai: continue   # the coordinator who fixed the time is not notified about it: they already know, and the team page shows every answer
+        if d["missed"]: continue   # a missed interview has its own item in the bell
         if s.state == "cancelled": title, msg = f"Cancelled: {ws.title}", f"{s.note} The time was {d['starts']}."
         elif s.ai and s.state == "open": title, msg = f"The AI picked a new time: {d['starts']}", (s.note + " Can you make it?")
-        elif s.state == "proceed" or s.chosen: title, msg = f"Practice interview {'confirmed' if s.chosen and s.state == 'open' else 'going ahead'}: {d['starts']}", f"{ws.title}. {d['yes']} of {d['total']} are free." + (" The alarm will ring when it is time." if d["mine"] != "no" else " You said you are busy, so no alarm will ring for you.")
+        elif s.state == "proceed" or s.chosen: title, msg = f"Interview locked in: {d['starts']}", f"{ws.title}. {d['yes']} of {d['total']} are free. Room ID: {d['code']}." + (" The alarm will ring when it is time." if d["mine"] != "no" else " You said you are busy, so no alarm will ring for you.")
         elif d["coord"]: title, msg = f"Waiting for answers: {d['starts']}", f"{ws.title}. {d['yes']} free, {d['no']} busy, {d['wait']} not answered yet."
         else: title, msg = f"{display(s.proposed_by)} set a time: {d['starts']}", f"{ws.title}. Are you free for the practice interview?"
-        needs = (s.state == "open" and d["mine"] is None) or d["needs_times"] or (d["coord"] and (d["can_proceed"] or d["can_pick"]))
-        items.append({"type": "slot", "cat": "schedule", "key": f"slot-{s.pk}-{s.state}", "title": title, "message": msg, "workspace": ws.title, "task": None, "workspace_id": ws.pk, "link": f"/w/{ws.pk}/team/", "slot": d, "needs": bool(needs)})
+        needs = (s.state == "open" and not s.chosen and d["mine"] is None) or d["needs_times"] or (d["coord"] and (d["can_proceed"] or d["can_pick"]))
+        items.append({"type": "slot", "cat": "schedule", "key": f"slot-{s.pk}-{'locked' if s.chosen else s.state}", "title": title, "message": msg, "workspace": ws.title, "task": None, "workspace_id": ws.pk, "link": d["join"] or f"/w/{ws.pk}/team/", "slot": d, "needs": bool(needs)})
     return items

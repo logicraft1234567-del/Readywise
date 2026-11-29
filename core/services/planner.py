@@ -111,15 +111,15 @@ def notifications(user, day=None):
     for m in TeamMember.objects.filter(workspace__user=user, responded_at__gte=recent).exclude(status="invited").select_related("workspace"):
         joined += 1
         items.append({"type": "info", "cat": "team", "key": f"join-{m.pk}", "title": f"{m.name or m.email} {'joined' if m.status == 'accepted' else 'declined'} your team", "message": ("They now see the workspace and have a share of the tasks." if m.status == "accepted" else "You can invite someone else from the team page."), "workspace": m.workspace.title, "task": None, "workspace_id": m.workspace_id, "link": f"/w/{m.workspace_id}/team/"})
-    miss = []   # an interview that went by without being taken, like a missed call: the only way forward is to reschedule
+    miss = []   # an interview that went by without being taken, like a missed call: it cannot be rescheduled: the only way forward is to set another time
     for w in team.workspaces_for(user).filter(general=False):
         mm = schedule.missed(w, today=day)
         if not mm: continue
         coord = team.is_coordinator(user, w); group = lobby.is_team(w)
-        what = "It was scheduled for " + mm["when"] + ". You cannot start it now, you can only reschedule it. "
+        what = "It was scheduled for " + mm["when"] + ". You cannot start it now and it cannot be rescheduled. You can only set another time. "
         miss.append({"type": "missed", "cat": "interview", "key": mm["key"], "title": (f"Missed interview: {w.title}" if mm["timed"] else f"Interview date passed: {w.title}"),
-                     "message": what + ("Pick a new time with your team." if group and coord else "Pick a new date." if coord else "Ask your coordinator to set a new time."),
-                     "workspace": w.title, "task": None, "workspace_id": w.pk, "link": f"/w/{w.pk}/team/#schedule" if group else f"/w/{w.pk}/#interview", "label": "Reschedule" if coord else "See the team schedule"})
+                     "message": what + ("Set another time with your team." if group and coord else "Set another date." if coord else "Ask your coordinator to set another time."),
+                     "workspace": w.title, "task": None, "workspace_id": w.pk, "link": f"/w/{w.pk}/team/#schedule" if group else f"/w/{w.pk}/#interview", "label": "Set another time" if coord else "See the team schedule"})
     sched = team.schedule_notes(user); lob = lobby.notes(user); items = miss + sched + lob + items   # the schedule comes first inside its own group, and the groups are ordered by the browser
     done_today = team.tasks_for(user).filter(done=True, due=day).count()
     if not todo and done_today: items.insert(0, {"type": "ok", "cat": "tasks", "key": "alldone", "title": "Everything for today is done", "message": f"{done_today} task{'s' if done_today != 1 else ''} completed. Rest, or run a practice interview.", "workspace": "", "task": None})

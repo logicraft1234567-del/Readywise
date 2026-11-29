@@ -1,0 +1,9 @@
+{% extends 'core/app_base.html' %}{% load static %}{% block title %}Waiting for the room{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/team.css' %}">{% endblock %}
+{% block content %}
+<div class="pg-head"><div><a class="text-sm" href="{% url 'ws' ws.pk %}" style="color:var(--mut)">&larr; {{ ws.title }}</a><h1>Waiting for the coordinator</h1><p>Your room ID is good. The coordinator has not opened the interview room yet. This page takes you in the moment they do.</p></div></div>
+<article class="tp-slot hero locked" style="max-width:640px"><header class="tp-top"><div class="tp-when"><span class="tp-eyebrow">Room ID</span><b class="tp-code">{{ code }}</b></div>{% if slot.counting %}<div class="cd" data-cd data-to="{{ slot.iso }}" data-from="{{ slot.from }}" role="timer" aria-label="Time left"></div>{% endif %}</header>
+<p class="tp-note" id="jw-msg" role="status">Interview time: <b>{{ slot.starts }}</b>. Checking every few seconds…</p>
+<div class="tp-dt"><a class="btn" href="{% url 'team' ws.pk %}">Open the team chat</a></div></article>
+<script>(function(){const u="{% url 'join_status' code %}";async function t(){try{const r=await fetch(u,{headers:{Accept:"application/json"},credentials:"same-origin"});const d=await r.json();if(d.open&&d.url){location.href=d.url;return}if(d.gone){location.href="{% url 'join' %}";return}}catch(e){}setTimeout(t,4000)}document.addEventListener("DOMContentLoaded",()=>{setTimeout(t,2500);if(window.RW&&RW.tickCountdowns)RW.tickCountdowns()})})();</script>
+{% endblock %}

@@ -136,7 +136,8 @@
   /* one notification. Types: task cards, invitations, the team schedule (with its own buttons) and plain notes */
   function slotActions(it) {
     const d = it.slot, id = d.id, ws = d.ws, out = [];
-    if (d.state === "open" || d.state === "proceed") out.push(`<div class="np-act"><button type="button" class="btn sm solid" data-vote="yes" data-ws="${ws}" data-slot="${id}" ${d.mine === "yes" ? "disabled" : ""}>I am free</button><button type="button" class="btn sm" data-vote="no" data-ws="${ws}" data-slot="${id}" ${d.mine === "no" ? "disabled" : ""}>I am busy</button></div>`);
+    if (d.locked && d.code) out.push(`<div class="np-lock"><span class="np-done" aria-hidden="true">&#10003;</span><div><b>Locked in. You cannot pick busy any more.</b><div class="np-code">Room ID <code>${esc(d.code)}</code></div></div></div>${d.join ? `<div class="np-act"><a class="btn sm solid" href="${esc(d.join)}">Join the room</a></div>` : ""}`);
+    else if ((d.state === "open" || d.state === "proceed") && !d.past) out.push(`<div class="np-act"><button type="button" class="btn sm solid" data-vote="yes" data-ws="${ws}" data-slot="${id}" ${d.mine === "yes" ? "disabled" : ""}>I am free</button><button type="button" class="btn sm" data-vote="no" data-ws="${ws}" data-slot="${id}" ${d.mine === "no" ? "disabled" : ""}>I am busy</button></div>`);
     if (d.needs_times) out.push(`<div class="np-times"><label>When are you free instead?<input class="field" type="datetime-local" data-when aria-label="A time you are free"></label><button type="button" class="btn sm solid" data-times data-ws="${ws}" data-slot="${id}">Send my time</button></div>`);
     if (d.can_proceed || d.can_pick) out.push(`<div class="np-act">${d.can_proceed ? `<button type="button" class="btn sm solid" data-proceed data-ws="${ws}" data-slot="${id}">Continue without them</button>` : ""}${d.can_pick ? `<button type="button" class="btn sm" data-pick data-ws="${ws}" data-slot="${id}">${I.spark} Let the AI pick</button>` : ""}</div>`);
     return out.join("");
@@ -146,9 +147,9 @@
     if (it.type === "invite") return `<article class="np-note invite" data-invite="${it.invite}"><b>${esc(it.title)}</b>${more(it.message, it.key)}<div class="np-act"><button type="button" class="btn sm solid" data-ans="accept">Accept</button><button type="button" class="btn sm" data-ans="decline">Decline</button></div></article>`;
     if (it.type === "slot") {
       const d = it.slot, cd = d.counting ? `<div class="np-cd"><span class="dot"></span><span data-cd-mini data-to="${esc(d.iso)}">Counting down</span></div>` : "";
-      return `<article class="np-note slot ${esc(d.state)}${d.ai ? " ai" : ""}" data-slot-card="${d.id}"><b>${d.ai ? I.spark + " " : ""}${esc(it.title)}</b>${cd}${more(it.message, it.key)}${slotActions(it)}<a href="${esc(it.link)}">Open the team page</a></article>`;
+      return `<article class="np-note slot ${esc(d.state)}${d.ai ? " ai" : ""}" data-slot-card="${d.id}"><b>${d.ai ? I.spark + " " : ""}${esc(it.title)}</b>${cd}${more(it.message, it.key)}${slotActions(it)}<a href="/w/${d.ws}/team/">Open the team page and chat</a></article>`;
     }
-    if (it.type === "missed") return `<article class="np-note missed"><b>${esc(it.title)}</b>${more(it.message, it.key)}<a href="${esc(it.link)}">${esc(it.label || "Reschedule")}</a></article>`;
+    if (it.type === "missed") return `<article class="np-note missed"><b>${esc(it.title)}</b>${more(it.message, it.key)}<a href="${esc(it.link)}">${esc(it.label || "Set another time")}</a></article>`;
     if (it.type === "lobby") return `<article class="np-note lobby"><b>${esc(it.title)}</b>${more(it.message, it.key)}<a href="${esc(it.link)}">Go to the waiting room</a></article>`;
     const a = it.type === "interview" ? `<a href="/w/${it.workspace_id}/#interview">Open the practice room</a>` : it.link ? `<a href="${esc(it.link)}">Open the team page</a>` : "";
     return `<article class="np-note ${esc(it.type)}"><b>${esc(it.title)}</b>${more(it.message, it.key)}${a}</article>`;

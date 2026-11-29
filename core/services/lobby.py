@@ -13,6 +13,10 @@ from ..models import Session
 STALE = timedelta(hours=3)   # a waiting room nobody entered for this long no longer shows in the notifications
 
 
+def _code(s):
+    sl = s.workspace.slots.filter(chosen=True).exclude(room_code="").order_by("-id").first(); return sl.room_code if sl else ""
+
+
 def is_team(ws): return len(team.people(ws)) > 1
 
 
@@ -29,7 +33,7 @@ def state(s, user):
     mates = [r for r in rows if r["role"] == "Teammate"]; waiting = [r for r in mates if not r["ready"]]
     go = bool((s.lobby or {}).get("go")) or _running(s)
     return {"team": len(ppl) > 1, "coord": user.id == ws.user_id, "people": rows, "ready": len(mates) - len(waiting), "total": len(mates), "waiting": [r["name"] for r in waiting],
-            "all_ready": not waiting, "go": go, "me_ready": any(r["me"] and r["ready"] for r in rows), "me_skipped": any(r["me"] and r["skipped"] for r in rows), "closed": s.status != "open"}
+            "all_ready": not waiting, "go": go, "me_ready": any(r["me"] and r["ready"] for r in rows), "me_checked": str(user.id) in ((s.lobby or {}).get("checked") or {}), "code": _code(s), "me_skipped": any(r["me"] and r["skipped"] for r in rows), "closed": s.status != "open"}
 
 
 def set_ready(s, user, ready=True):
@@ -41,14 +45,25 @@ def set_ready(s, user, ready=True):
         s = Session.objects.select_for_update().get(pk=s.pk)
         if s.status != "open": raise ValueError("This interview has ended.")
         live = bool((s.lobby or {}).get("go")) or _running(s)
-        if not live and schedule.passed(ws): raise ValueError("This interview time has passed. Ask the coordinator to reschedule it.")
+        if not live and schedule.passed(ws): raise ValueError("This interview time has passed and it cannot be rescheduled. Ask the coordinator to set another time.")
         if live and not ready: raise ValueError("The interview is already running.")
         lb = dict(s.lobby or {}); r = dict(lb.get("ready") or {})
+        if ready and str(user.id) not in (lb.get("checked") or {}): raise ValueError("Check your camera and microphone first, then you can go to the lobby.")
         if ready:   # before the start this is checking in; after it, it is joining late (a teammate who was left out can come in at any time while the interview runs)
             r[str(user.id)] = timezone.now().isoformat(); lb["skipped"] = [x for x in (lb.get("skipped") or []) if str(x) != str(user.id)]
         else: r.pop(str(user.id), None)
         lb["ready"] = r; s.lobby = lb; s.save(update_fields=["lobby"])
     return s
+
+
+def set_checked(s, user, cam=True, mic=True):
+    """A member passed the camera and microphone check. Only then do they reach the lobby (the server refuses \"ready\" before this)."""
+    if not team.can_access(user, s.workspace): raise ValueError("You are not on this team.")
+    def f(lb):
+        c = dict(lb.get("checked") or {}); c[str(user.id)] = {"cam": bool(cam), "mic": bool(mic), "at": timezone.now().isoformat()}; lb["checked"] = c
+    if s.status != "open": raise ValueError("This interview has ended.")
+    if not _running(s) and schedule.passed(s.workspace): raise ValueError("This interview time has passed and it cannot be rescheduled. Ask the coordinator to set another time.")
+    _update(s, f); s.refresh_from_db(fields=["lobby"]); return s
 
 
 def go(s, user):
@@ -59,6 +74,7 @@ def go(s, user):
         s = Session.objects.select_for_update().get(pk=s.pk)
         if s.status != "open": raise ValueError("This interview has ended.")
         st = state(s, user); lb = dict(s.lobby or {})
+        if not st["me_checked"]: raise ValueError("Check your camera and microphone first.")
         left = [r for r in st["people"] if not r["ready"]]
         lb["go"] = True; lb["skipped"] = [r["id"] for r in left]; s.lobby = lb; s.save(update_fields=["lobby"])
     return [r["name"] for r in left]

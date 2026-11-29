@@ -143,6 +143,7 @@ class TimeSlot(models.Model):
     ai = models.BooleanField(default=False)                   # this time was picked by the AI after another one was cancelled
     note = models.TextField(blank=True)                       # why it was cancelled, or why the AI picked this time
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
+    room_code = models.CharField(max_length=14, blank=True, default="", db_index=True)   # the room ID, made the moment the time is confirmed and sent to every member; anyone on the team can join with it
 
 
 class NoteClear(models.Model):
@@ -153,3 +154,12 @@ class NoteClear(models.Model):
 
     class Meta:
         unique_together = ("user", "sig")
+
+
+class TeamMessage(models.Model):
+    """The team's group chat (one per workspace). `kind` is "msg" for something a person wrote and "sys" for a note the schedule posts itself (a time was proposed, confirmed, cancelled; the room ID)."""
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="chat")
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="team_messages")
+    text = models.TextField(); kind = models.CharField(max_length=4, default="msg")
+    created = models.DateTimeField(auto_now_add=True)
+    class Meta: ordering = ["id"]

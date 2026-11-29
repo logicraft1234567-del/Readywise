@@ -1,3 +1,35 @@
+# Team interview rebuilt: coordinator-only controls, room ID, locked-in times, camera check, no rescheduling, group chat
+
+## Only the coordinator runs things
+- Research, panel, documents, plan, adjusting the plan, deleting, inviting, **opening the interview room** and setting the time are coordinator-only, in the server and on the page. Teammates see "Only the coordinator runs the research" and a "Join the team interview" card instead of the buttons. (`views.new_session`, `workspace.html`)
+
+## Setting the time -> everyone answers -> locked -> room ID
+- The coordinator sets a time. Everyone else is notified (bell + email) and asked free or busy. **The coordinator is not notified about the time they set**; the team page shows every answer.
+- When **everyone** says yes the time is **locked in**: the request marks itself done in the bell (a green tick, no buttons), nobody can pick "I am busy" any more (server refuses it, buttons are gone) and a **room ID** like `RW-K7M-4QX` is generated and sent to every member by email, in the bell and in the group chat. If the coordinator continues without the busy people, the time is locked in the same way and the busy people get the ID too.
+- Votes on a time that has already passed are refused.
+- Files: `services/team.py` (`new_code`, `announce_room`, `vote_slot`, `slot_view`, `schedule_notes`), `models.TimeSlot.room_code`.
+
+## Join with the room ID
+- New page **Join with a room ID** (`/join/`, also on the team page and the workspace page). Any member of the team can join with the code, even if they missed the message. A stranger learns nothing. The coordinator's code opens the room; a teammate who arrives first sees a waiting page that takes them in the moment the coordinator opens it. A replaced time's old ID stops working.
+
+## Camera check before the lobby
+- Team room is now three steps: **1 Camera check -> 2 Team lobby -> 3 Interview**. The lobby (and "I am ready", "Join interview", "Continue without them") stays closed until the camera and microphone check has been done on that device. The server enforces it (`POST /room/<id>/lobby/check/`; "ready" and "go" are refused before it). If there is no camera or microphone the person can continue without, knowingly. The lobby shows the room ID with a Copy button.
+
+## A missed interview is never rescheduled
+- The reschedule route is gone. A missed interview stays missed (team page, workspace page and bell say so) and the only way forward is **Set another time**: a new time is proposed to the team and gets its own answers and its own room ID. A solo candidate sets a new date with `Set another time` (`/w/<id>/newtime/`). The old room ID of a missed time cannot be used.
+
+## Group chat
+- New team chat beside the schedule (`/w/<id>/team/chat/`): messages from everybody, notes the schedule posts itself (time proposed, cancelled, going ahead, locked in with the room ID), quick replies, live every 3 seconds, only for people on the team. (`models.TeamMessage`, `static/js/team-chat.js`)
+
+## New design
+- Team page redone: a hero card for the current time (countdown, who is free/busy as chips, the room ID in large type with Copy and Open the room), earlier times underneath, a people grid, and the chat as a sticky side panel (stacks on phones). Styles in `static/css/team.css`; light and dark mode and reduced motion are handled.
+
+## To run
+- `python manage.py migrate` (new migration `0023_room_code_chat`).
+
+## Tests
+- New `tests/test_team_room.py` (11 tests). `test_team.py` and `test_schedule_lobby.py` updated to the new rules. Two tests in `test_schedule_lobby.py` that already failed on the uploaded folder (stale assertions) now pass. The other failures in the suite are the same ones that fail on the uploaded folder (the AI rate-limit and dictate tests), none are new.
+
 ## Scroll fix (landing page and public pages)
 - Cause: app.css locked `html` and `body` to `overflow:hidden; height:100%` on every desktop screen. That lock is only meant for the signed-in app shell, but the landing page, guide, login/register and wizard load the same stylesheet, so none of them could scroll.
 - Fix: the lock now applies only to `html.rw-app`, set in `core/templates/core/app_base.html`. Public pages scroll natively.
