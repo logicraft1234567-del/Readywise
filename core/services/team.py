@@ -271,7 +271,8 @@ def alarms_for(user, now=None):
     now = now or _now(); out = []
     for s in TimeSlot.objects.filter(workspace__in=workspaces_for(user), state__in=("open", "proceed"), countdown_from__isnull=False, starts__gte=now - RING_WINDOW, starts__lte=now + timedelta(days=3)).select_related("workspace"):
         if user.id in (s.rung or []) or (s.votes or {}).get(str(user.id)) == "no": continue
-        out.append({"slot": s.pk, "workspace_id": s.workspace_id, "title": s.workspace.title, "starts": timezone.localtime(s.starts).isoformat(), "ms": int((s.starts - now).total_seconds() * 1000), "label": _fmt(s.starts)})
+        iv = s.workspace.panel.first(); first = (display(user) or "").split(" ")[0]
+        out.append({"name": first, "caller": iv.name if iv else "Your ReadyWise coach", "caller_role": iv.position if iv else "", "slot": s.pk, "workspace_id": s.workspace_id, "title": s.workspace.title, "starts": timezone.localtime(s.starts).isoformat(), "ms": int((s.starts - now).total_seconds() * 1000), "label": _fmt(s.starts)})
     return out
 
 def slot_view(slot, user):

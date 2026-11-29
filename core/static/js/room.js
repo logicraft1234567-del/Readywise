@@ -152,16 +152,18 @@ async function playVoice(p, body, text, fin) {
 function stopSpeech() { token++; try { speechSynthesis.cancel(); } catch (e) { } if (speechAudio) { try { speechAudio.pause(); } catch (e) { } speechAudio = null; } document.querySelectorAll(".rm-tile").forEach(t => t.classList.remove("talking")); }
 
 /* ---------- the conversation ---------- */
-async function next(answer, tag) {
+async function next(answer, tag, rid) {
+  if (MATE) return mateNext(answer, tag);   // a teammate's device: the answer goes to the coordinator's room (team-room.js)
   phase = "thinking"; setState("The panel is thinking…"); setSpeaker(null); $("send").disabled = true; $("pip").classList.remove("talking"); $("mestate").textContent = "Ready";
   try {
-    const d = await post(`/room/${SID}/turn/`, { answer, tag, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined }); if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d);
+    const d = await post(`/room/${SID}/turn/`, { answer, tag, remote_id: rid, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined }); if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d); if (d.floor) onFloor(d.floor);
     logMsg(d.speaker.name + ", " + d.speaker.position, d.text, "i"); caption(d.text); setSpeaker(d.speaker.id); setState(d.speaker.name + " is speaking" + (ALLOW_INT && cap ? " (start talking to interrupt)" : ""));
     if (d.challenge) openBench(d.challenge);
     playVoice(d.speaker, { turn_id: d.turn_id }, d.text, () => { setSpeaker(null); if (d.end) { setState(d.reason === "unprofessional" ? "The interviewer is ending the interview…" : "The panel is closing the meeting…"); setTimeout(() => finish(false, d.reason), 900); return; } if (d.intro) { next(null); return; } startAnswer(); });
   } catch (e) { toast(e.message, true); phase = "error"; retryNext = true; $("send").disabled = false; setState("Something failed. Press Done answering to retry."); }
 }
 function startAnswer(fromBarge) {
+  if (hostRemote()) return;   // somebody else on the team has the floor: this room waits for their answer
   phase = "answering"; answerStart = Date.now(); $("send").disabled = false; setSpeaker(null); setState("Your turn. Speak, the panel is listening."); $("typed").value = ""; $("live-text").textContent = "";
   if (cap && !muted) { if (fromBarge) cap.promote(AUTO && !BENCH ? PAUSE : 6e8); else cap.open("answer", AUTO && !BENCH ? PAUSE : 6e8); }
   else { setState("Type your answer below."); $("typebox").classList.add("show"); $("typed").focus(); }
@@ -173,6 +175,7 @@ function bargeIn(manual) {
   startAnswer(!manual); setState("You have the floor."); if (manual && !cap) toast("Type your answer, then press Send.");
 }
 async function doneAnswering() {
+  if (phase === "remote") { takeFloorBack(); return; }   // while a teammate answers, this button takes the floor back
   if (phase === "error" && retryNext) { next(null); return; }
   if (phase !== "answering") return; clearInterval(answerTimer); $("limitbox").textContent = "";
   const typedText = $("typed").value.trim(); if (typedText) { sendTyped(); return; }
@@ -273,7 +276,7 @@ function enterRoom() {   // the interview takes the whole screen: only the panel
   try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => { }); } catch (e) { }
 }
 /* ---------- team waiting room: nobody starts until the team is ready, and the coordinator can carry on without the ones who are not ---------- */
-let WR = (typeof LOBBY0 !== "undefined" && LOBBY0) || { team: false }, wrTimer = null;
+let joiningMate = false, WR = (typeof LOBBY0 !== "undefined" && LOBBY0) || { team: false }, wrTimer = null;
 function drawLobby(st) {
   WR = st; const box = $("wr"); if (!box) return;
   $("wr-who").innerHTML = st.people.map(p => `<li class="${p.ready ? "ok" : ""}"><i class="dot"></i><span>${esc(p.name)}${p.me ? " (you)" : ""}</span><small>${p.role === "Coordinator" ? "Coordinator" : p.skipped ? "Left out" : p.ready ? "Ready" : "Not ready yet"}</small></li>`).join("");
@@ -283,8 +286,9 @@ function drawLobby(st) {
     msg.textContent = st.all_ready ? "Everyone is ready. You can join the interview." : `Waiting for ${st.waiting.join(", ")} (${st.ready} of ${st.total} ready). You can wait, or continue without them.`;
   } else if (st.go) {
     ready.hidden = unready.hidden = true;
-    msg.innerHTML = st.me_skipped ? "The coordinator started without you. The report will be in the workspace when it ends." : "The interview has started on the coordinator's device. The report will be in the workspace when it ends.";
-    stopLobby();
+    if (st.closed) { ready.hidden = true; msg.textContent = "The interview has ended. The report will be in the workspace."; stopLobby(); }
+    else if (!st.me_ready) { ready.hidden = false; ready.textContent = "Join the interview now"; msg.textContent = "The interview is already in progress, and you can still join. Check your microphone first if you like."; }   // left out, or late: coming in is allowed at any time
+    else if (!MATE && !joiningMate) { joiningMate = true; msg.textContent = "Joining the interview…"; Promise.resolve(stream ? null : checkDevices()).catch(() => { }).then(mateBegin); }   // team-room.js: this device joins (after a refresh too)
   } else {
     ready.hidden = st.me_ready; unready.hidden = !st.me_ready;
     msg.textContent = st.me_ready ? "You are ready. Waiting for the coordinator to start." : "Say when you are ready. The interview starts when everyone is ready.";
@@ -292,7 +296,7 @@ function drawLobby(st) {
 }
 async function pollLobby() { if (document.hidden) return; try { const r = await fetch(`/room/${SID}/lobby/`, { headers: { Accept: "application/json" } }); if (r.ok) drawLobby(await r.json()); } catch (e) { } }
 function stopLobby() { if (wrTimer) { clearInterval(wrTimer); wrTimer = null; } }
-async function setReady(on) { const b = $(on ? "wr-ready" : "wr-unready"); b.disabled = true; try { const fd = new FormData(); fd.append("ready", on ? "1" : "0"); drawLobby(await post(`/room/${SID}/lobby/ready/`, fd, true)); } catch (e) { $("wr-msg").textContent = e.message; } b.disabled = false; }
+async function setReady(on) { const b = $(on ? "wr-ready" : "wr-unready"); b.disabled = true; if (on) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) { } } /* the click lets this device play the panel later */ try { const fd = new FormData(); fd.append("ready", on ? "1" : "0"); drawLobby(await post(`/room/${SID}/lobby/ready/`, fd, true)); } catch (e) { $("wr-msg").textContent = e.message; } b.disabled = false; }
 function continueWithout() { const names = (WR.waiting || []).join(", "); if (confirm(`Start the interview without ${names || "the people who are not ready"}?`)) begin(); }
 document.addEventListener("DOMContentLoaded", () => {
   if (!WR.team || !$("wr")) return; drawLobby(WR);
@@ -303,7 +307,7 @@ document.addEventListener("DOMContentLoaded", () => {
 async function begin() {
   enterRoom();   // first, while the click still counts as a user gesture (browsers only allow full screen from one)
   if (WR.team && WR.coord) {   // the server records who was ready and who was left out, and refuses to start a team interview any other way
-    try { await post(`/room/${SID}/lobby/go/`, {}); stopLobby(); }
+    try { WR = await post(`/room/${SID}/lobby/go/`, {}); stopLobby(); drawFloor(); startHostRefresh(); }
     catch (e) { document.body.classList.remove("in-room"); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (x) { } $("wr-msg").textContent = e.message; return; }
   }
   $("go").disabled = true; $("go").lastChild.textContent = "Joining…"; if ($("go-anyway")) $("go-anyway").hidden = true;

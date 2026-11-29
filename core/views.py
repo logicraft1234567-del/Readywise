@@ -395,6 +395,12 @@ def notifications(request):
     planner.reschedule_missed(request.user); return JsonResponse(planner.notifications(request.user))
 
 @login_required
+@require_POST
+def notifications_clear(request):
+    """Clear all: hides every notification that does not need an answer. Tasks stay in the plan."""
+    return JsonResponse(planner.clear_all(request.user))
+
+@login_required
 def team_page(request, pk):
     """The team of one workspace: the coordinator invites people and shares the tasks; everybody fills in their own part and votes on a time for the practice interview."""
     ws = mine(Workspace, request, pk); coord = team.is_coordinator(request.user, ws); me = ws.team.filter(user=request.user, status="accepted").first()
@@ -517,6 +523,7 @@ def invite_respond(request, mid, action):
 
 def _blocked(s, user):
     """Why this interview cannot start yet, as a JSON error, or None. Once it is running nothing is blocked."""
+    if lobby.is_team(s.workspace) and user.id != s.workspace.user_id: return JsonResponse({"error": "Only the coordinator's room runs the panel. Answer from your own room."}, status=403)
     if (s.assessment or {}).get("clock"): return None
     sc = schedule.status(s.workspace)
     if sc["passed"]: return JsonResponse({"error": schedule.CLOSED.format(when=sc["when"]), "closed": True}, status=403)
@@ -628,16 +635,23 @@ def room_turn(request, pk):
     if d.get("answer") is not None:
         tag = {"interrupted": "[interrupting the interviewer] ", "build": agents.BUILD_TAG, "cut_off": "[the panel stopped the candidate because the answer ran long] "}.get(d.get("tag"), "")
         if s.status != "open": return JsonResponse({"error": "This interview has ended."}, status=400)
-        body = (tag + (d["answer"].strip() or "(no answer given)"))[:9000 if d.get("tag") == "build" else 3000]
+        team_on = lobby.is_team(s.workspace); who = lobby.claim(s, d.get("remote_id")) if team_on else None
+        by_id, by_name = (who["user"], who["name"]) if who else (request.user.id, team.display(request.user))
+        body = (tag + (f"{by_name}: " if team_on else "") + (d["answer"].strip() or "(no answer given)"))[:9000 if d.get("tag") == "build" else 3000]
         asr = {} if d.get("tag") == "build" or not d["answer"].strip() else tsq.assess(d["answer"], agents.session_language(s))   # recorded with the turn; unreliable words are excluded from the evaluation
         cand = Turn.objects.create(session=s, role="candidate", text=body, offset=elapsed, asr=asr)
+        if team_on: lobby.mark(s, cand.id, by_id, by_name)
         if d.get("tag") != "build" and tsq.usable(asr) and factcheck.worth_checking(cand.text):   # the dedicated fact-check key looks up what was just claimed; the panel hears the result before its next question
             lastq = s.turns.filter(role="interviewer").order_by("-id").first(); factcheck.start(cand, lastq.text if lastq else "")
     t, end, intro = agents.next_turn(s, elapsed)
     if end:   # the interview is over: the evaluation starts now, while the closing words are still being spoken, so the report is ready almost at once
         try: jobs.prefetch_evaluation(s.pk)
         except Exception: pass
-    return JsonResponse({"speaker": _iv(t.speaker), "text": t.text, "end": end, "reason": getattr(t, "end_reason", ""), "intro": intro, "limit": LIMITS.get(s.mode, 0), "turn_id": t.id, "grounded": getattr(t, "grounded", None), "challenge": getattr(t, "challenge", None), "n": s.turns.filter(role="interviewer").count()})
+    floor = None
+    if lobby.is_team(s.workspace):
+        if not end and not intro: lobby.assign_floor(s, t.text)
+        floor = lobby.floor_info(s, request.user)
+    return JsonResponse({"floor": floor, "speaker": _iv(t.speaker), "text": t.text, "end": end, "reason": getattr(t, "end_reason", ""), "intro": intro, "limit": LIMITS.get(s.mode, 0), "turn_id": t.id, "grounded": getattr(t, "grounded", None), "challenge": getattr(t, "challenge", None), "n": s.turns.filter(role="interviewer").count()})
 
 @login_required
 @require_POST
@@ -769,6 +783,7 @@ def room_live_token(request, pk):
     s = mine(Session, request, pk)
     if s.status != "open": return JsonResponse({"error": "This interview has ended."}, status=400)
     if not live.enabled(): return JsonResponse({"error": "Live voice is not set up on this server."}, status=400)
+    if lobby.is_team(s.workspace): return JsonResponse({"error": "Live voice is not available in a team interview. The standard interview is used."}, status=400)
     stop = _blocked(s, request.user)
     if stop: return stop
     s = _start_clock(s)   # same: the clock starts when the interview does
@@ -864,7 +879,7 @@ def room_go(request, pk):
     if sc["passed"] and not (s.assessment or {}).get("clock"): return JsonResponse({"error": schedule.CLOSED.format(when=sc["when"]), "closed": True}, status=403)
     try: left = lobby.go(s, request.user)
     except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
-    return JsonResponse({"ok": True, "left": left})
+    s.refresh_from_db(fields=["lobby"]); return JsonResponse(dict(lobby.state(s, request.user), ok=True, left=left))
 
 @login_required
 @require_POST
@@ -879,3 +894,50 @@ def ws_reschedule(request, pk):
     try: logic.adjust_plan(ws)   # missed tasks are spread over the days that are left
     except Exception: pass
     messages.success(request, f"Rescheduled to {day:%A %d %B}. You can start the practice interview again."); return redirect(f"/w/{ws.pk}/#interview")
+
+
+@login_required
+def team_feed(request, pk):
+    """What a teammate's device follows: the new turns (panel questions and everyone's answers), who has the floor, and whether the interview is over."""
+    s = mine(Session, request, pk); lb = s.lobby or {}; by = lb.get("by") or {}
+    try: after = int(request.GET.get("after") or 0)
+    except ValueError: after = 0
+    coord = team.display(s.workspace.user); out = []
+    for t in s.turns.filter(id__gt=after).select_related("speaker").order_by("id")[:40]:
+        if t.role == "interviewer":
+            out.append({"id": t.id, "role": "interviewer", "text": t.text, "speaker": _iv(t.speaker) if t.speaker else {"id": 0, "name": "Panel", "position": "", "gender": "m", "pitch": 1.0, "rate": 1.0, "image": ""}})
+        else:
+            b = by.get(str(t.id)) or {}; name = b.get("name") or coord
+            out.append({"id": t.id, "role": "candidate", "text": lobby.clean(t.text, name), "by": b.get("id") or s.workspace.user_id, "name": name})
+    running = bool((s.assessment or {}).get("clock"))
+    return JsonResponse({"turns": out, "floor": lobby.floor_info(s, request.user), "ended": s.status != "open", "me": request.user.id,
+                         "elapsed": int((timezone.now() - s.started_at).total_seconds()) if running else None})
+
+@login_required
+@require_POST
+def team_answer(request, pk):
+    """A teammate sends the answer they just gave, from their own device. The coordinator's room picks it up and the panel carries on."""
+    s = mine(Session, request, pk)
+    try: d = json.loads(request.body or b"{}")
+    except ValueError: d = {}
+    try: lobby.submit_answer(s, request.user, str(d.get("text", "")), str(d.get("tag") or ""))
+    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
+    return JsonResponse({"ok": True})
+
+@login_required
+@require_POST
+def team_take(request, pk):
+    """The coordinator's room asks if the person with the floor has answered yet."""
+    s = mine(Session, request, pk, owner=True)
+    try: r = lobby.take_answer(s, request.user)
+    except ValueError as e: return JsonResponse({"error": str(e)}, status=400)
+    return JsonResponse(r or {"none": True})
+
+@login_required
+@require_POST
+def team_floor(request, pk):
+    """The coordinator hands the floor to someone."""
+    s = mine(Session, request, pk, owner=True)
+    try: d = json.loads(request.body or b"{}"); lobby.set_floor(s, request.user, int(d.get("user")))
+    except (ValueError, TypeError) as e: return JsonResponse({"error": str(e) if isinstance(e, ValueError) and str(e) and "int()" not in str(e) else "Pick someone on the team."}, status=400)
+    return JsonResponse({"ok": True, "floor": lobby.floor_info(s, request.user)})

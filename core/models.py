@@ -143,3 +143,13 @@ class TimeSlot(models.Model):
     ai = models.BooleanField(default=False)                   # this time was picked by the AI after another one was cancelled
     note = models.TextField(blank=True)                       # why it was cancelled, or why the AI picked this time
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
+
+
+class NoteClear(models.Model):
+    """A notification the person cleared from the bell. `sig` is the notification's key plus a fingerprint of its text, so if the text changes (a task moved again, the count changed) it shows once more."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="cleared_notes")
+    sig = models.CharField(max_length=190)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("user", "sig")

@@ -269,3 +269,31 @@
 @keyframes alshake{0%,60%,100%{transform:rotate(0)}10%{transform:rotate(-12deg)}20%{transform:rotate(11deg)}30%{transform:rotate(-9deg)}40%{transform:rotate(7deg)}50%{transform:rotate(-4deg)}}
 .al-act{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center}
 @media(prefers-reduced-motion:reduce){.np-gb,.np-gi2,.np-gc{transition:none}.al-bell,.al-bell i,.al,.np-cd .dot,.cd.now .cd-t b{animation:none}}
+
+/* the notification list scrolls inside the panel (the header and footer stay put) */
+.np-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;scrollbar-gutter:stable}
+.np-list::-webkit-scrollbar{width:10px}
+.np-list::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px;border:2px solid var(--paper)}
+.np-list::-webkit-scrollbar-thumb:hover{background:var(--mut)}
+.np-hb{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem 1rem}
+.np-link[hidden]{display:none}
+/* a missed interview, like a missed call */
+.np-note.missed{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 7%,var(--surface))}
+.np-note.missed b,.np-note.missed b svg{color:var(--bad)}
+
+/* the AI call: an incoming call from one of your interviewers */
+.cl-card{padding-top:2.2rem}
+.cl-av{position:relative;width:92px;height:92px;margin:0 auto 1rem;border-radius:50%;display:grid;place-items:center;background:var(--b1);color:var(--on-b1);font-size:1.9rem;font-weight:700;letter-spacing:.02em}
+.cl-av span{position:relative}
+.cl-av i{position:absolute;inset:0;border-radius:50%;border:2px solid var(--b1);animation:alring 1.8s ease-out infinite}.cl-av i.r2{animation-delay:.9s}
+.al.call.live .cl-av i{animation:none;opacity:0}
+.cl-sub{margin:0 0 .15rem;font-size:.82rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mut)}
+.cl-card h2{margin:.1rem 0 .1rem;font-size:1.6rem}
+.cl-role{margin:0 0 .9rem;color:var(--mut);font-size:.9rem}
+.al-card .cl-line{font-size:1.02rem;line-height:1.6;color:var(--ink);margin:0 0 1.3rem}
+.cl-act{display:flex;flex-wrap:wrap;gap:.6rem;justify-content:center;align-items:center}
+.cl-btn{appearance:none;border:0;display:grid;justify-items:center;gap:.3rem;min-width:84px;padding:.5rem;background:none;color:var(--ink2);font:inherit;font-size:.82rem;cursor:pointer}
+.cl-btn svg{width:54px;height:54px;padding:15px;border-radius:50%;color:#fff;stroke-width:2.2}
+.cl-btn.no svg{background:var(--bad)}.cl-btn.yes svg{background:var(--ok);animation:alshake .9s ease-in-out infinite}
+.cl-btn:focus-visible{outline:2px solid var(--b1);outline-offset:3px;border-radius:14px}
+@media(prefers-reduced-motion:reduce){.cl-av i,.cl-btn.yes svg{animation:none}}

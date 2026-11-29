@@ -3,10 +3,11 @@
 The interview runs on the coordinator's device (the team shares one microphone), so teammates only check in; the coordinator starts it.
 Readiness lives on Session.lobby: {"ready": {"<user id>": "<iso time>"}, "go": true, "skipped": ["<user id>", ...]}.
 """
+import re, uuid
 from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
-from . import team
+from . import schedule, team
 from ..models import Session
 
 STALE = timedelta(hours=3)   # a waiting room nobody entered for this long no longer shows in the notifications
@@ -39,9 +40,12 @@ def set_ready(s, user, ready=True):
     with transaction.atomic():
         s = Session.objects.select_for_update().get(pk=s.pk)
         if s.status != "open": raise ValueError("This interview has ended.")
-        if (s.lobby or {}).get("go") or _running(s): raise ValueError("The interview has already started.")
+        live = bool((s.lobby or {}).get("go")) or _running(s)
+        if not live and schedule.passed(ws): raise ValueError("This interview time has passed. Ask the coordinator to reschedule it.")
+        if live and not ready: raise ValueError("The interview is already running.")
         lb = dict(s.lobby or {}); r = dict(lb.get("ready") or {})
-        if ready: r[str(user.id)] = timezone.now().isoformat()
+        if ready:   # before the start this is checking in; after it, it is joining late (a teammate who was left out can come in at any time while the interview runs)
+            r[str(user.id)] = timezone.now().isoformat(); lb["skipped"] = [x for x in (lb.get("skipped") or []) if str(x) != str(user.id)]
         else: r.pop(str(user.id), None)
         lb["ready"] = r; s.lobby = lb; s.save(update_fields=["lobby"])
     return s
@@ -73,9 +77,100 @@ def notes(user, now=None):
     now = now or timezone.now(); out = []
     qs = Session.objects.filter(status="open", started_at__gte=now - STALE, workspace__team__user=user, workspace__team__status="accepted").select_related("workspace").distinct()
     for s in qs:
-        if _running(s) or (s.lobby or {}).get("go") or str(user.id) in ((s.lobby or {}).get("ready") or {}): continue
-        ws = s.workspace
-        out.append({"type": "lobby", "cat": "interview", "key": f"lobby-{s.pk}", "title": f"{team.display(ws.user)} is waiting for you: {ws.title}",
-                    "message": "Your team interview starts when everyone is ready. Open the waiting room and say you are ready.", "workspace": ws.title, "task": None,
+        if str(user.id) in ((s.lobby or {}).get("ready") or {}): continue
+        ws = s.workspace; live = _running(s) or bool((s.lobby or {}).get("go"))
+        if not live and schedule.passed(ws): continue   # a missed interview has no waiting room
+        out.append({"type": "lobby", "cat": "interview", "key": f"lobby-{s.pk}", "title": (f"Your team interview is running: {ws.title}" if live else f"{team.display(ws.user)} is waiting for you: {ws.title}"),
+                    "message": "The interview is in progress and you can still join." if live else "Your team interview starts when everyone is ready. Open the waiting room and say you are ready.", "workspace": ws.title, "task": None,
                     "workspace_id": ws.pk, "link": f"/room/{s.pk}/", "needs": True})
     return out
+
+
+# ---------- answering from several devices ----------
+# The coordinator's room runs the panel. Each teammate's device plays the panel too and records that person's answer. Exactly one person holds the FLOOR at a time: the panel gives it to whoever
+# it addresses by name, and the coordinator can hand it to anyone. The floor holder's answer waits in lobby["remote"] until the coordinator's room picks it up and carries on with the panel.
+
+def _update(s, fn):
+    with transaction.atomic():
+        s = Session.objects.select_for_update().get(pk=s.pk); lb = dict(s.lobby or {}); out = fn(lb); s.lobby = lb; s.save(update_fields=["lobby"])
+    return out
+
+
+def floor_user(s):
+    ws = s.workspace; fid = (s.lobby or {}).get("floor")
+    return next((u for u in team.people(ws) if u.id == fid), ws.user)
+
+
+def floor_info(s, user):
+    u = floor_user(s); return {"id": u.id, "name": team.display(u), "me": u.id == user.id}
+
+
+def assign_floor(s, text):
+    """A new question was asked. Someone it names gets the floor; otherwise the floor stays where it was. Clears the previous answer's state."""
+    if not is_team(s.workspace): return
+    best = None; left = {str(x) for x in (s.lobby or {}).get("skipped") or []}   # people left out of the interview are never given the floor
+    for u in team.people(s.workspace):
+        if str(u.id) in left: continue
+        nm = team.display(u).strip()
+        for tok in {nm, nm.split()[0] if nm else ""}:
+            if len(tok) < 3: continue
+            m = re.search(r"\b" + re.escape(tok) + r"\b", text or "", re.I)
+            if m and (best is None or m.start() < best[0]): best = (m.start(), u.id)
+    def f(lb):
+        lb.pop("answered", None); lb.pop("remote", None)
+        if best: lb["floor"] = best[1]
+    _update(s, f); s.refresh_from_db(fields=["lobby"])
+
+
+def set_floor(s, user, uid):
+    """The coordinator hands the floor to someone on the team."""
+    if user.id != s.workspace.user_id: raise ValueError("Only the coordinator hands over the floor.")
+    if s.status != "open": raise ValueError("This interview has ended.")
+    left = {str(x) for x in (s.lobby or {}).get("skipped") or []}
+    if not any(u.id == uid for u in team.people(s.workspace)) or str(uid) in left: raise ValueError("That person is not in this interview.")
+    def f(lb): lb["floor"] = uid; lb.pop("remote", None); lb.pop("answered", None)
+    _update(s, f); s.refresh_from_db(fields=["lobby"])
+
+
+def submit_answer(s, user, text, tag=""):
+    """A teammate's answer, from their own device. Only the person with the floor can send it, once per question."""
+    if s.status != "open": raise ValueError("This interview has ended.")
+    if not _running(s): raise ValueError("The interview has not started yet.")
+    text = (text or "").strip()
+    if not text: raise ValueError("There was nothing to send.")
+    def f(lb):
+        if (lb.get("floor") or s.workspace.user_id) != user.id: raise ValueError("It is not your turn to answer.")
+        if lb.get("remote") or lb.get("answered"): raise ValueError("Your answer was already sent.")
+        lb["remote"] = {"id": uuid.uuid4().hex[:12], "user": user.id, "name": team.display(user), "text": text[:3000], "tag": tag if tag == "cut_off" else ""}
+    _update(s, f)
+
+
+def take_answer(s, user):
+    """The coordinator's room collects the answer that is waiting, if there is one."""
+    if user.id != s.workspace.user_id: raise ValueError("Only the coordinator's room can take answers.")
+    def f(lb):
+        r = lb.pop("remote", None)
+        if r: lb["taken"] = r; lb["answered"] = True
+        return r
+    return _update(s, f)
+
+
+def claim(s, rid):
+    """The answer the coordinator's room just took, when its id matches (so a made-up id never changes who is credited)."""
+    t = (s.lobby or {}).get("taken"); return t if t and rid and t.get("id") == rid else None
+
+
+def mark(s, turn_id, uid, name):
+    """Remembers who gave an answer so every device can show it under the right name."""
+    def f(lb):
+        by = dict(lb.get("by") or {}); by[str(turn_id)] = {"id": uid, "name": name}
+        if len(by) > 300: by = dict(list(by.items())[-300:])
+        lb["by"] = by
+    _update(s, f); s.refresh_from_db(fields=["lobby"])
+
+
+_TAG = re.compile(r"^\[[^\]]{3,90}\]\s*")
+def clean(text, name=""):
+    """An answer as people read it: without the room's internal tags and without the speaker's name in front."""
+    t = _TAG.sub("", text or "")
+    return t[len(name) + 2:] if name and t.startswith(name + ": ") else t

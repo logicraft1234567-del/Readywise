@@ -15,6 +15,7 @@
     x: svg('<path d="M18 6 6 18M6 6l12 12"/>', 16),
     chev: svg('<path d="m6 9 6 6 6-6"/>', 16),
     bell: svg('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>', 34),
+    phone: svg('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>', 34),
     spark: svg('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>', 13),
     cat: {
       invite: svg('<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>', 16),
@@ -147,6 +148,7 @@
       const d = it.slot, cd = d.counting ? `<div class="np-cd"><span class="dot"></span><span data-cd-mini data-to="${esc(d.iso)}">Counting down</span></div>` : "";
       return `<article class="np-note slot ${esc(d.state)}${d.ai ? " ai" : ""}" data-slot-card="${d.id}"><b>${d.ai ? I.spark + " " : ""}${esc(it.title)}</b>${cd}${more(it.message, it.key)}${slotActions(it)}<a href="${esc(it.link)}">Open the team page</a></article>`;
     }
+    if (it.type === "missed") return `<article class="np-note missed"><b>${esc(it.title)}</b>${more(it.message, it.key)}<a href="${esc(it.link)}">${esc(it.label || "Reschedule")}</a></article>`;
     if (it.type === "lobby") return `<article class="np-note lobby"><b>${esc(it.title)}</b>${more(it.message, it.key)}<a href="${esc(it.link)}">Go to the waiting room</a></article>`;
     const a = it.type === "interview" ? `<a href="/w/${it.workspace_id}/#interview">Open the practice room</a>` : it.link ? `<a href="${esc(it.link)}">Open the team page</a>` : "";
     return `<article class="np-note ${esc(it.type)}"><b>${esc(it.title)}</b>${more(it.message, it.key)}${a}</article>`;
@@ -166,6 +168,13 @@
     if (m) { const k = m.dataset.more, p = $("#" + kid(k)); if (!p) return; const o = !OPEN.has(k); o ? OPEN.add(k) : OPEN.delete(k); p.classList.toggle("open", o); m.textContent = o ? "Show less" : "Read more"; m.setAttribute("aria-expanded", o); return; }
     const g = e.target.closest("[data-gh]");
     if (g) { const k = g.dataset.gh, body = $("#g-" + k), unfold = !UNFOLDED.has(k); unfold ? UNFOLDED.add(k) : UNFOLDED.delete(k); if (body) { body.classList.toggle("open", unfold); body.toggleAttribute("inert", !unfold); } g.setAttribute("aria-expanded", unfold); }
+  });
+  /* Clear all: hides what does not need an answer. Tasks stay in the plan; invitations and team votes stay until answered */
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("#np-clear"); if (!b) return; b.disabled = true;
+    try { const d = await post("/notifications/clear/", {}); render(d); toast(d.items.length ? "Cleared. What still needs your answer stays." : "All cleared."); }
+    catch (err) { toast(err.message, true); }
+    b.disabled = false;
   });
   /* team schedule buttons inside the bell */
   async function slotCall(btn, path, fields, ok) {
@@ -192,10 +201,11 @@
     const bd = $("#bell-badge"); if (bd) { bd.textContent = d.count; bd.hidden = !d.count; }
     const nt = d.tasks == null ? d.count : d.tasks; const side = $("#side-n"); if (side) { side.textContent = nt; side.hidden = !nt; }
     const tab = $("#tab-n"); if (tab) { tab.textContent = nt; tab.hidden = !nt; }
+    const clr = $("#np-clear"); if (clr) clr.hidden = !d.clearable;
     const list = $("#np-list"), typing = list && list.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
     if (list && !typing) list.innerHTML = d.items.length ? groupsHTML(d) : `<div class="np-empty">Nothing to do right now. Your plan is clear.</div>`;
     const f = $("#focus-list");
-    if (f) { const t = d.items.filter(i => i.task); f.innerHTML = t.length ? t.slice(0, 6).map(i => taskHTML(i.task, { compact: true, showWs: true, msg: i.message })).join("") : `<p class="text-sm" style="color:var(--mut)">All clear. Start a practice interview to keep your skills sharp.</p>`; }
+    if (f) { const t = d.focus || d.items.filter(i => i.task); f.innerHTML = t.length ? t.slice(0, 6).map(i => taskHTML(i.task, { compact: true, showWs: true, msg: i.message })).join("") : `<p class="text-sm" style="color:var(--mut)">All clear. Start a practice interview to keep your skills sharp.</p>`; }
     syncAlarms(d.alarms || []); tick();
   }
   async function refresh(first) {
@@ -204,7 +214,7 @@
   function seenToday() { try { return localStorage.getItem("rw-pop-" + today()); } catch (e) { return "1"; } }
   function markSeen() { try { localStorage.setItem("rw-pop-" + today(), "1"); } catch (e) { } }
   function maybePopup(d) {
-    const tasks = d.items.filter(i => i.task); if (!tasks.length || seenToday()) return; markSeen();
+    const tasks = d.focus || d.items.filter(i => i.task); if (!tasks.length || seenToday()) return; markSeen();
     const moved = tasks.filter(i => i.task.moved).length, pop = $("#rw-pop"); if (!pop) return;
     const title = moved ? `${moved} missed task${moved > 1 ? "s" : ""} moved to today` : `${tasks.length} task${tasks.length > 1 ? "s" : ""} for today`;
     pop.innerHTML = `<div class="pop-h"><b>${esc(title)}</b><button type="button" class="pop-x" data-pop-close aria-label="Dismiss">${I.x}</button></div><ul>${tasks.slice(0, 3).map(i => `<li data-pop-task="${i.task.id}">${tickBtn(i.task)}<span>${esc(i.task.title)}</span></li>`).join("")}</ul>${tasks.length > 3 ? `<p class="text-sm" style="color:var(--mut);margin-top:.5rem">and ${tasks.length - 3} more</p>` : ""}<div class="pop-a"><button type="button" class="btn sm solid" data-pop-open>See details</button><a class="btn sm" href="/calendar/"><span class="bl">Open calendar</span><span class="bs">Calendar</span></a></div>`;
@@ -255,10 +265,19 @@
   const ALARMS = {};
   const heard = () => { try { return JSON.parse(localStorage.getItem("rw-rung") || "[]"); } catch (e) { return []; } };
   const markHeard = id => { try { const h = heard(); if (!h.includes(id)) { h.push(id); localStorage.setItem("rw-rung", JSON.stringify(h.slice(-30))); } } catch (e) { } };
+  /* The AI call. The practice interview rings you at 30, 10, 5 and 1 minutes before and at the start, as an incoming call from one of your interviewers.
+     When you answer, the voice in your browser (free, nothing is sent anywhere) tells you what to do. It works while ReadyWise is open in a tab. */
+  const STAGES = [30, 10, 5, 1, 0];
+  const stageKey = (a, m) => m === 0 ? a.slot : `${a.slot}:${m}`;
   function syncAlarms(list) {
-    const ids = new Set(list.map(a => a.slot));
-    Object.keys(ALARMS).forEach(k => { if (!ALARMS[k].fired && !ids.has(+k)) delete ALARMS[k]; });   // a cancelled time no longer rings
-    list.forEach(a => { if (!ALARMS[a.slot] && !heard().includes(a.slot)) ALARMS[a.slot] = Object.assign({ at: Date.now() + a.ms, fired: false }, a); });
+    const ids = new Set(list.map(a => a.slot)), now = Date.now();
+    Object.keys(ALARMS).forEach(k => { if (!ALARMS[k].fired && !ids.has(ALARMS[k].slot)) delete ALARMS[k]; });   // a cancelled time no longer rings
+    list.forEach(a => STAGES.forEach(m => {
+      const key = stageKey(a, m), at = now + a.ms - m * 60000;
+      if (ALARMS[key] || heard().includes(key)) return;
+      if (m > 0 && at < now - 90000) return;   // an early call that is already well past is not worth ringing for
+      ALARMS[key] = Object.assign({}, a, { at, fired: false, stage: m, key });
+    }));
   }
   let AC = null, snd = null, flash = null;
   function unlock() { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === "suspended") AC.resume(); } catch (e) { } }
@@ -267,19 +286,51 @@
   function burst() { unlock(); if (!AC) return; if (AC.state === "suspended") AC.resume(); const t = AC.currentTime + .03; [0, .2, .4, .6].forEach((o, i) => beep(t + o, i % 2 ? 1046 : 784, .14)); [1, 1.2, 1.4, 1.6].forEach((o, i) => beep(t + o, i % 2 ? 1046 : 784, .14)); }
   function stopSound() { clearInterval(snd); snd = null; clearInterval(flash); flash = null; if (document.body.dataset.title) { document.title = document.body.dataset.title; delete document.body.dataset.title; } }
   function startSound() { stopSound(); burst(); snd = setInterval(burst, 3200); setTimeout(stopSound, 90000); }
-  function ring(a) {
-    if (heard().includes(a.slot)) return; markHeard(a.slot);
-    fetch(`/w/${a.workspace_id}/team/alarm/${a.slot}/`, { method: "POST", headers: { "X-CSRFToken": csrf(), "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" }).catch(() => { });
-    let ov = $("#rw-alarm"); if (ov) ov.remove();
-    ov = document.createElement("div"); ov.id = "rw-alarm"; ov.className = "al"; ov.setAttribute("role", "alertdialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-labelledby", "al-t");
-    ov.innerHTML = `<div class="al-card"><div class="al-bell" aria-hidden="true"><i class="r1"></i><i class="r2"></i>${I.bell}</div><h2 id="al-t">It is time for your practice interview</h2><p>${esc(a.title)}, planned for ${esc(a.label)}.</p><div class="al-act"><a class="btn solid" href="/w/${a.workspace_id}/#interview" data-al-stop>Open the practice room</a><button type="button" class="btn" data-al-stop>Stop the alarm</button></div></div>`;
-    document.body.appendChild(ov); const first = $("a,button", ov); if (first) first.focus();
-    startSound(); try { navigator.vibrate && navigator.vibrate([300, 150, 300, 150, 600]); } catch (e) { }
-    try { if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification("ReadyWise: time for your practice interview", { body: `${a.title}, ${a.label}` }); } catch (e) { }
-    document.body.dataset.title = document.title; let on = false; flash = setInterval(() => { on = !on; document.title = on ? "⏰ Time to start!" : document.body.dataset.title || "ReadyWise"; }, 900);
+  const WORDS = { 30: "30 minutes", 10: "10 minutes", 5: "5 minutes", 1: "1 minute" };
+  function callText(a) {
+    const hi = `Hi ${a.name || "there"}, it is ${a.caller} from ReadyWise.`, what = a.title ? ` for ${a.title}` : "";
+    if (a.stage === 30) return `${hi} Your interview${what} starts in 30 minutes. No stress, you have prepared for this. Drink some water, find a quiet spot, and I will call you again closer to the time.`;
+    if (a.stage === 10) return `${hi} You have 10 minutes before your interview${what}. Check that your microphone and camera work, close other tabs, and take three slow breaths. You are ready.`;
+    if (a.stage === 5) return `${hi} You have 5 minutes before your interview${what}. Sit comfortably and open the interview room. Answer in your own words, and it is fine to pause and think. You have got this.`;
+    if (a.stage === 1) return `${hi} One minute to go. Open the interview room now. Smile, breathe, and begin whenever you are ready.`;
+    return `${hi} It is time. Your interview${what} is starting now. Open the room, take a breath, and let us begin.`;
   }
-  document.addEventListener("click", e => { if (e.target.closest("[data-al-stop]")) { stopSound(); const ov = $("#rw-alarm"); if (ov && !e.target.closest("a")) ov.remove(); } if (e.target.closest("[data-alarm-test]")) { unlock(); burst(); toast("That is how the alarm will sound. If you heard nothing, check your volume."); } });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#rw-alarm")) { stopSound(); $("#rw-alarm").remove(); } });
+  const initials = n => String(n || "RW").split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("") || "RW";
+  let callTimer = null;
+  function endCall() { clearTimeout(callTimer); stopSound(); try { speechSynthesis.cancel(); } catch (e) { } const ov = $("#rw-alarm"); if (ov) ov.remove(); }
+  function ring(a) {
+    if (heard().includes(a.key != null ? a.key : a.slot)) return; markHeard(a.key != null ? a.key : a.slot);
+    if (a.stage === 0 || a.stage == null) fetch(`/w/${a.workspace_id}/team/alarm/${a.slot}/`, { method: "POST", headers: { "X-CSRFToken": csrf(), "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" }).catch(() => { });
+    let ov = $("#rw-alarm"); if (ov) ov.remove();
+    const when = a.stage ? `Interview in ${WORDS[a.stage]}` : "Your interview is starting";
+    ov = document.createElement("div"); ov.id = "rw-alarm"; ov.className = "al call"; ov.setAttribute("role", "alertdialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-labelledby", "cl-n");
+    ov.innerHTML = `<div class="al-card cl-card"><div class="cl-av" aria-hidden="true"><i class="r1"></i><i class="r2"></i><span>${esc(initials(a.caller))}</span></div><p class="cl-sub" id="cl-sub">Incoming call from ReadyWise</p><h2 id="cl-n">${esc(a.caller)}</h2><p class="cl-role">${esc(a.caller_role || when)}</p><p class="cl-line" id="cl-line">${esc(when)}</p><div class="cl-act" id="cl-act"><button type="button" class="cl-btn no" data-call-no aria-label="Decline the call">${I.x}<span>Decline</span></button><button type="button" class="cl-btn yes" data-call-yes aria-label="Answer the call">${I.phone}<span>Answer</span></button></div></div>`;
+    ov._a = a; document.body.appendChild(ov); const yes = $("[data-call-yes]", ov); if (yes) yes.focus();
+    startSound(); try { navigator.vibrate && navigator.vibrate([300, 150, 300, 150, 600]); } catch (e) { }
+    try { if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification("ReadyWise is calling: " + when, { body: `${a.caller}: ${a.title}, ${a.label}` }); } catch (e) { }
+    document.body.dataset.title = document.title; let on = false; flash = setInterval(() => { on = !on; document.title = on ? "📞 ReadyWise is calling" : document.body.dataset.title || "ReadyWise"; }, 900);
+    clearTimeout(callTimer); callTimer = setTimeout(() => { if ($("#rw-alarm") && !ov._on) { endCall(); toast(`Missed call from ${a.caller}: ${when.toLowerCase()}.`, true); } }, 28000);   // nobody answered: it stops, like a missed call
+  }
+  function answerCall() {
+    const ov = $("#rw-alarm"); if (!ov || ov._on) return; ov._on = true; clearTimeout(callTimer); stopSound(); const a = ov._a, text = callText(a);
+    $("#cl-sub").textContent = "On call"; $("#cl-line").textContent = text; ov.classList.add("live");
+    const act = $("#cl-act"), room = `<a class="btn solid" href="/w/${a.workspace_id}/#interview" data-call-end>Open the practice room</a>`, close = `<button type="button" class="btn" data-call-end>Thanks, close</button>`;
+    act.innerHTML = `<button type="button" class="cl-btn no" data-call-end aria-label="Hang up">${I.x}<span>Hang up</span></button>`;
+    const done = () => { if ($("#rw-alarm") === ov) { $("#cl-sub").textContent = "Call ended"; act.innerHTML = `${room}${close}`; ov.classList.remove("live"); } };
+    if (!("speechSynthesis" in window)) { done(); return; }   // no voice on this device: the message is on the screen
+    try {
+      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text), vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); if (vs.length) u.voice = vs.find(v => /female|samantha|zira|aria|jenny|google uk english female/i.test(v.name)) || vs[0];
+      u.rate = .97; u.onend = done; u.onerror = done; speechSynthesis.speak(u);
+    } catch (e) { done(); }
+  }
+  document.addEventListener("click", e => {
+    if (e.target.closest("[data-call-yes]")) { unlock(); answerCall(); return; }
+    if (e.target.closest("[data-call-no]")) { endCall(); return; }
+    if (e.target.closest("[data-call-end]")) { const link = e.target.closest("a"); try { speechSynthesis.cancel(); } catch (x) { } if (!link) endCall(); else { clearTimeout(callTimer); stopSound(); } return; }
+    if (e.target.closest("[data-call-test]")) { unlock(); ring({ slot: 0, key: "demo-" + Date.now(), stage: 5, workspace_id: "", name: (document.body.dataset.firstName || ""), caller: "Your ReadyWise coach", caller_role: "Example call", title: "your practice interview", label: "in 5 minutes" }); }
+  });
+  document.addEventListener("click", e => { if (e.target.closest("[data-al-stop]")) { endCall(); } if (e.target.closest("[data-alarm-test]")) { unlock(); burst(); toast("That is how the alarm will sound. If you heard nothing, check your volume."); } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#rw-alarm")) endCall(); });
   setInterval(tick, 1000);
   document.addEventListener("DOMContentLoaded", tick);
 

@@ -11,11 +11,23 @@ Manual steps:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # add GROQ_RESEARCH_KEYS and GROQ_INTERVIEW_KEYS
+touch .env                  # then add GROQ_RESEARCH_KEYS and GROQ_INTERVIEW_KEYS (see Settings below)
 python manage.py migrate
 python manage.py runserver
 ```
 Open http://127.0.0.1:8000 . Use Chrome or Edge for voice recognition (typing works everywhere). Camera/mic need localhost or HTTPS.
+
+## Settings (.env)
+Put these in a file called `.env` next to `manage.py` (never commit it, never share it). Only the first two are needed to get started.
+- `GROQ_RESEARCH_KEYS`: comma separated keys for research, panel assignment, prep plans and CV analysis.
+- `GROQ_INTERVIEW_KEYS`: comma separated keys for the live interview, voices, evaluation and camera feedback.
+- `GROQ_API_KEY`: optional single fallback when the groups above are empty or rate limited.
+- `GROQ_MODEL`, `GROQ_LIGHT_MODEL`, `GROQ_RESEARCH_MODEL`, `GROQ_VISION_MODEL`, `GROQ_TTS_MODEL`: optional model lists (comma separated, the next one is tried when a model is retired). Run `python manage.py groq_models` to see what your keys can use.
+- `BACKUP_AI_BASE_URL`, `BACKUP_AI_KEYS`, `BACKUP_AI_MODELS`: optional OpenAI-compatible backup used only when Groq is rate limited (Cerebras, OpenRouter and Gemini all work).
+- `FACTCHECK_GEMINI_KEYS`, `GROQ_FACTCHECK_KEYS`, `FACTCHECK_SECONDS`: optional fact checker keys and its time limit.
+- `YOUTUBE_API_KEY`, `YOUTUBE_PROXY`: optional, for finding and reading interview videos.
+- `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`: set a real secret and `DJANGO_DEBUG=0` outside your own machine.
+- `DATABASE_URL`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`: production only (for example on Render).
 
 ## How the agents share data (core/services)
 - `research.run` (`services/research.py`, `services/evidence.py`)  a different research plan per interview type (`services/kinds.py`). Six searches run side by side: the type's four angles, what real candidates report (forums, reviews, Reddit threads, which are fetched and read), and interview videos (YouTube captions are read, summarised with timestamps, and only the notes are kept). A synthesis step writes that type's briefing. Evidence rules are enforced in code: a finding resting on a forum, review or video is never `confirmed`, sources older than three years are flagged and demoted, and the page shows how many separate sources agree and how many videos were actually heard

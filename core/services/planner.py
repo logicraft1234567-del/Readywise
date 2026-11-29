@@ -7,12 +7,12 @@ Rules the rest of the app relies on:
    so the notification can say "moved from Monday";
  - nothing here calls an AI: the links are built from the research already saved on the interview.
 """
-import re
+import hashlib, re
 from datetime import date, timedelta
 from urllib.parse import quote_plus
 from django.utils import timezone
-from . import lobby, team
-from ..models import PrepTask, Evaluation, CATS
+from . import lobby, schedule, team
+from ..models import PrepTask, Evaluation, NoteClear, CATS
 
 PER_DAY = 4   # a missed task is moved to the next day that has room for it (at most this many per interview per day)
 _MOCK = re.compile(r"\b(mock|simulation|panel (session|interview)|practice interview|full interview)\b", re.I)
@@ -111,11 +111,40 @@ def notifications(user, day=None):
     for m in TeamMember.objects.filter(workspace__user=user, responded_at__gte=recent).exclude(status="invited").select_related("workspace"):
         joined += 1
         items.append({"type": "info", "cat": "team", "key": f"join-{m.pk}", "title": f"{m.name or m.email} {'joined' if m.status == 'accepted' else 'declined'} your team", "message": ("They now see the workspace and have a share of the tasks." if m.status == "accepted" else "You can invite someone else from the team page."), "workspace": m.workspace.title, "task": None, "workspace_id": m.workspace_id, "link": f"/w/{m.workspace_id}/team/"})
-    sched = team.schedule_notes(user); lob = lobby.notes(user); items = sched + lob + items   # the schedule comes first inside its own group, and the groups are ordered by the browser
+    miss = []   # an interview that went by without being taken, like a missed call: the only way forward is to reschedule
+    for w in team.workspaces_for(user).filter(general=False):
+        mm = schedule.missed(w, today=day)
+        if not mm: continue
+        coord = team.is_coordinator(user, w); group = lobby.is_team(w)
+        what = "It was scheduled for " + mm["when"] + ". You cannot start it now, you can only reschedule it. "
+        miss.append({"type": "missed", "cat": "interview", "key": mm["key"], "title": (f"Missed interview: {w.title}" if mm["timed"] else f"Interview date passed: {w.title}"),
+                     "message": what + ("Pick a new time with your team." if group and coord else "Pick a new date." if coord else "Ask your coordinator to set a new time."),
+                     "workspace": w.title, "task": None, "workspace_id": w.pk, "link": f"/w/{w.pk}/team/#schedule" if group else f"/w/{w.pk}/#interview", "label": "Reschedule" if coord else "See the team schedule"})
+    sched = team.schedule_notes(user); lob = lobby.notes(user); items = miss + sched + lob + items   # the schedule comes first inside its own group, and the groups are ordered by the browser
     done_today = team.tasks_for(user).filter(done=True, due=day).count()
     if not todo and done_today: items.insert(0, {"type": "ok", "cat": "tasks", "key": "alldone", "title": "Everything for today is done", "message": f"{done_today} task{'s' if done_today != 1 else ''} completed. Rest, or run a practice interview.", "workspace": "", "task": None})
-    return {"items": items, "count": len(todo) + invites + joined + len(lob) + sum(1 for i in sched if i.get("needs")), "tasks": len(todo), "today": day.isoformat(),
+    focus = [i for i in items if i.get("task")]   # the dashboard's "today" list always shows the tasks, whatever was cleared from the bell
+    cleared = set(NoteClear.objects.filter(user=user).values_list("sig", flat=True))
+    items = [i for i in items if not clearable(i) or sig(i) not in cleared]
+    count = sum(1 for i in items if i["type"] in ("task", "invite", "missed") or i.get("key", "").startswith("join-") or i.get("needs"))
+    return {"items": items, "focus": focus, "count": count, "clearable": sum(1 for i in items if clearable(i)), "tasks": len(todo), "today": day.isoformat(),
             "cats": [{"key": k, "label": l, "icon": ic} for k, l, ic in NOTE_CATS], "alarms": team.alarms_for(user)}
+
+
+def sig(i): return f"{i.get('key', '')}|{hashlib.md5((i.get('message') or '').encode()).hexdigest()[:10]}"
+
+
+def clearable(i):
+    """Clearing hides the notification, nothing else. An invitation, or a team vote or waiting room that still needs your answer, stays until you answer it."""
+    return i["type"] != "invite" and not i.get("needs")
+
+
+def clear_all(user, day=None):
+    """Clears every notification that can be cleared. Tasks stay in the plan, a changed notification comes back."""
+    day = day or today()
+    NoteClear.objects.filter(user=user, created__lt=timezone.now() - timedelta(days=60)).delete()
+    NoteClear.objects.bulk_create([NoteClear(user=user, sig=sig(i)) for i in notifications(user, day)["items"] if clearable(i)], ignore_conflicts=True)
+    return notifications(user, day)
 
 
 def progress(user):

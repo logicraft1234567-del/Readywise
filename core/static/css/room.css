@@ -247,3 +247,10 @@ body.in-room .rm-live{height:100dvh;min-height:0}
 .wr-msg{margin:0;font-size:.88rem}
 .wr-act{display:flex;gap:.6rem;flex-wrap:wrap}
 .wr[hidden]{display:none}
+
+/* who is answering (the coordinator's room) */
+.rm-floor{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:0 0 .4rem;font-size:.82rem;color:var(--mut)}
+.rm-floor[hidden],.rm-opts label[hidden],#setup label[hidden]{display:none}
+.rm-chip{padding:.3rem .75rem;border-radius:999px;border:1px solid var(--line);background:var(--veil);color:inherit;font:inherit;cursor:pointer}
+.rm-chip:hover{background:var(--veil2)}.rm-chip.on{background:var(--b1);color:var(--on-b1);border-color:var(--b1);font-weight:600}
+.rm-chip:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
