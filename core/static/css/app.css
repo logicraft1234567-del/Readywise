@@ -431,8 +431,8 @@ details.lq{border-top:1px solid var(--line);padding:.75rem 0}details.lq summary{
    Mobile: the page scrolls normally, the header stays pinned to the top and the tab bar to the bottom. */
 body{overflow-x:clip}
 @media (min-width:1001px){
-  html{scroll-behavior:auto;overflow:hidden;height:100%}
-  body{height:100%;overflow:hidden}
+  html:has(body > .app){scroll-behavior:auto;overflow:hidden;height:100%}
+  body:has(> .app){height:100%;overflow:hidden}
   .app{height:100vh;height:100dvh;min-height:0;overflow:hidden}
   .side{position:relative;top:auto;height:100vh;height:100dvh;overflow-y:auto;overscroll-behavior:contain}
   .main{height:100vh;height:100dvh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scroll-behavior:smooth;scroll-padding-top:76px}

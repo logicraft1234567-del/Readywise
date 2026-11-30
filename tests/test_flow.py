@@ -94,7 +94,7 @@ def test_system_picks_mode_and_difficulty_adapts(client_in):
     c.post(f"/w/{ws.pk}/session/", {"mode": "high_pressure"}); assert Session.objects.get().mode == "normal"  # user input is ignored, system decides
 
 def test_header_and_banner(client_in):
-    h = client_in.get("/dashboard/").content.decode(); assert 'class="hdr"' in h and 'pg-head' in h and "gsearch" in h
+    h = client_in.get("/dashboard/").content.decode(); assert 'class="hdr"' in h and 'class="mc"' in h and "gsearch" in h
 def test_missing_api_key_gives_clear_error(client, db, settings):
     settings.GROQ_API_KEY = ""; settings.GROQ_RESEARCH_KEYS = []
     client.post("/register/", {"username": "t3", "password": "password123"})

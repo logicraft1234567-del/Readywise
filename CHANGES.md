@@ -17,3 +17,9 @@
 
 ## Checked
 - `python manage.py check` is clean. The test suite has no new failures; the 6 team tests and one button-label test that failed before are gone or fixed. The remaining failures were already there and come from the sandbox (no network, locked SQLite, stale expectations).
+
+## Second pass: scrolling and design
+- Fixed pages that could not scroll. A rule meant only for the logged-in app (where the main column scrolls on its own) was locking every page at desktop width, so the landing page, guide, sign-in and the new-interview wizard had nothing to scroll. It now applies only inside the app shell. The first-visit intro also trapped scrolling for up to nine seconds; any scroll, click, Esc or Space now ends it, and a safety check releases the page if an intro ever fails.
+- Dashboard opens with a "mission control" hero: greeting, streak flame, one clear next move and an animated plan-progress ring.
+- Landing page: numbers band with count-up, problem cards with icons, timeline with pulsing steps, and a closing call to action over a moving aurora.
+- App-wide: soft light behind every page, glass header, page-enter animation, sliding sidebar indicator, numbered step badges, and a fade between pages in browsers without view transitions.

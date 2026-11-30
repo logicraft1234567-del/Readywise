@@ -10,11 +10,36 @@
   ready(() => {
     if (document.body.classList.contains("focus")) return;   // the interview room stays calm
 
-    /* scroll progress + nav tightening */
+    /* scroll progress + nav tightening (the page scrolls on public pages, the main column scrolls inside the app) */
     const bar = document.createElement("div"); bar.id = "rw-progress"; document.body.appendChild(bar);
-    const nav = document.querySelector(".nav"); let tick = false;
-    const onScroll = () => { tick = false; const h = document.documentElement, max = h.scrollHeight - innerHeight; bar.style.transform = `scaleX(${max > 0 ? Math.min(1, scrollY / max) : 0})`; if (nav) nav.classList.toggle("scrolled", scrollY > 12); };
-    addEventListener("scroll", () => { if (!tick) { tick = true; requestAnimationFrame(onScroll); } }, { passive: true }); onScroll();
+    const nav = document.querySelector(".nav"), col = document.querySelector(".main"); let tick = false;
+    const onScroll = () => {
+      tick = false; const h = document.documentElement;
+      const y = col && col.scrollHeight > col.clientHeight ? col.scrollTop : scrollY, max = col && col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : h.scrollHeight - innerHeight;
+      bar.style.transform = `scaleX(${max > 0 ? Math.min(1, y / max) : 0})`; if (nav) nav.classList.toggle("scrolled", y > 12);
+    };
+    const queue = () => { if (!tick) { tick = true; requestAnimationFrame(onScroll); } };
+    addEventListener("scroll", queue, { passive: true }); if (col) col.addEventListener("scroll", queue, { passive: true }); onScroll();
+
+    /* safety: an intro or video that died must never leave the page locked */
+    let guard = 0; const unlock = setInterval(() => {
+      guard++; const html = document.documentElement;
+      if (html.style.overflow === "hidden" && !document.getElementById("rw-intro") && !document.getElementById("rw-reveal")) { html.style.overflow = ""; }
+      if (guard > 12) clearInterval(unlock);
+    }, 2500);
+
+    /* leaving a page: a short fade where the browser has no view transitions */
+    if (!calm && !("startViewTransition" in document)) {
+      document.addEventListener("click", e => {
+        const a = e.target.closest && e.target.closest("a[href]"); if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+        const u = new URL(a.href, location.href); if (u.origin !== location.origin || a.target || a.hasAttribute("download") || (u.pathname === location.pathname && u.hash)) return;
+        document.documentElement.classList.add("leaving"); setTimeout(() => { location.href = a.href; }, 190); e.preventDefault();
+      });
+      addEventListener("pageshow", () => document.documentElement.classList.remove("leaving"));
+    }
+
+    /* the readiness ring fills when it appears */
+    document.querySelectorAll(".mc-ring").forEach(r => { r.style.setProperty("--p", r.dataset.pct || 0); setTimeout(() => r.classList.add("go"), 120); });
     if (calm) return;
 
     /* hero: aurora and dot-matrix field */
@@ -98,7 +123,7 @@
     }
 
     /* count-up for the big numbers (first number found in the element, text around it is kept) */
-    const nums = $$(".dx-strip b,.dx-count b,.tk-strip b,.rp-score b,.strip b").filter(el => /^\s*\d+(\.\d+)?\s*$/.test(el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : ""));
+    const nums = $$(".dx-strip b,.dx-count b,.tk-strip b,.rp-score b,.strip b,.mc-in b,.lp-stats b").filter(el => /^\s*\d+(\.\d+)?\s*$/.test(el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : ""));
     if (nums.length && "IntersectionObserver" in window) {
       const io2 = new IntersectionObserver(es => es.forEach(e => {
         if (!e.isIntersecting) return; io2.unobserve(e.target);

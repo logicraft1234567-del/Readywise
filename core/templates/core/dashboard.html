@@ -4,8 +4,19 @@
 {% if not profile.full_name %}<a class="nudge" href="{% url 'welcome' %}"><i data-lucide="sparkles" width="18" style="color:var(--b1);flex:none"></i><span><b>Finish setting up your profile</b><small>One question at a time, about a minute. Skip anything.</small></span><span class="go">Start</span></a>{% endif %}
 {% if not profile.cv_text %}<div class="nudge" style="cursor:default"><i data-lucide="file-up" width="18" style="color:var(--b1)"></i><span class="text-sm">Add your CV so interviewers can ask about your real experience.</span><a class="btn sm ml-auto" href="{% url 'profile' %}">Add CV</a></div>{% endif %}
 
-<div class="pg-head dx-head"><div><h1>{{ hello }}, {{ display_name }}.</h1><p>{% if stats.due %}You have <a href="{% url 'tasks' %}" style="color:var(--b1);font-weight:600">{{ stats.due }} task{{ stats.due|pluralize }}</a> to do today.{% else %}Nothing is overdue. Pick what to practise next.{% endif %}</p></div>
-<a class="btn solid" href="{% url 'ws_new' %}"><i data-lucide="plus" width="16"></i>New interview</a></div>
+<section class="mc" aria-label="Today">
+  <div class="mc-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="mc-txt">
+    <span class="mc-kick">{% if progress.streak %}<i data-lucide="flame" width="14"></i>{{ progress.streak }}-day streak{% else %}<i data-lucide="sparkles" width="14"></i>Today{% endif %}</span>
+    <h1>{{ hello }}, {{ display_name }}.</h1>
+    <p>{% if not rows %}Your first interview workspace takes about a minute. Add the role and ReadyWise does the research.{% elif stats.due %}You have <a href="{% url 'tasks' %}">{{ stats.due }} task{{ stats.due|pluralize }}</a> to do today. Finish {% if stats.due == 1 %}it{% else %}them{% endif %} and your plan stays on track.{% elif progress.streak %}Nothing is overdue and your streak is alive. Keep it going with one practice round.{% else %}Nothing is overdue. Pick what to practise next.{% endif %}</p>
+    <div class="mc-cta"><a class="btn solid" href="{% url 'ws_new' %}"><i data-lucide="plus" width="16"></i>New interview</a>{% if focus %}<a class="btn" href="{% url 'ws' focus.w.pk %}">Continue<i data-lucide="arrow-right" width="15"></i></a>{% endif %}</div>
+  </div>
+  <div class="mc-ring" data-pct="{{ focus.pct|default:0 }}" role="img" aria-label="Plan {{ focus.pct|default:0 }} percent done">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="mcg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22D3EE"/><stop offset="1" stop-color="#6F86FF"/></linearGradient></defs><circle class="t" cx="60" cy="60" r="52"/><circle class="v" cx="60" cy="60" r="52" stroke="url(#mcg)"/></svg>
+    <div class="mc-in"><b>{{ focus.pct|default:0 }}</b><small>%</small><span>{% if focus %}plan done{% else %}ready to start{% endif %}</span></div>
+  </div>
+</section>
 
 {% if focus %}
 <section class="glass dx-next" aria-label="Your next interview">

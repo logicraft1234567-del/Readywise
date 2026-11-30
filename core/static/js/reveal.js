@@ -1,5 +1,5 @@
 /* Brand reveal. rwReveal({src, mark, tagline, onDone}).
-   Plays the logo film full-screen, muted, once per session. Esc, Space, a click or Skip ends it early.
+   Plays the logo film full-screen, muted, once per session. Esc, Space, a click, a scroll or Skip ends it early.
    If the video cannot start within 3 seconds, or the browser blocks autoplay, the page carries on at once. */
 function rwReveal(o){
   o=o||{};
@@ -12,10 +12,10 @@ function rwReveal(o){
   ov.querySelector(".rv-cap p").textContent=o.tagline||"";
   document.body.appendChild(ov);document.documentElement.style.overflow="hidden";
   let dead=false,started=false;const guard=setTimeout(()=>{if(!started)finish()},3000),cap=setTimeout(finish,9000);
-  function finish(){if(dead)return;dead=true;clearTimeout(guard);clearTimeout(cap);removeEventListener("keydown",key);
+  function finish(){if(dead)return;dead=true;clearTimeout(guard);clearTimeout(cap);removeEventListener("keydown",key);removeEventListener("wheel",finish);removeEventListener("touchmove",finish);
     ov.classList.add("out");next();setTimeout(()=>{ov.remove();document.documentElement.style.overflow=""},900)}
   function key(e){if(e.key==="Escape"||e.key===" ")finish()}
-  addEventListener("keydown",key);skip.onclick=finish;ov.onclick=e=>{if(e.target!==skip)finish()};
+  addEventListener("keydown",key);addEventListener("wheel",finish,{passive:true});addEventListener("touchmove",finish,{passive:true});skip.onclick=finish;ov.onclick=e=>{if(e.target!==skip)finish()};
   v.addEventListener("playing",()=>{started=true;ov.classList.add("go")});
   v.addEventListener("ended",finish);v.addEventListener("error",finish);
   v.muted=true;v.src=o.src;
