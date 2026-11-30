@@ -5,6 +5,8 @@
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const fine = matchMedia("(hover:hover) and (pointer:fine)").matches;
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const styleOf = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style");
+  const S = el => (styleOf && styleOf.get ? styleOf.get.call(el) : el.style);   // a form with a field named "style" hides its own .style
   const ready = fn => document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", fn) : fn();
 
   ready(() => {
@@ -70,21 +72,21 @@
       });
       document.addEventListener("pointermove", e => {
         const el = e.target.closest && e.target.closest(".has-spot"); if (!el) return;
-        const r = el.getBoundingClientRect(); el.style.setProperty("--sx", (e.clientX - r.left) + "px"); el.style.setProperty("--sy", (e.clientY - r.top) + "px");
+        const r = el.getBoundingClientRect(); S(el).setProperty("--sx", (e.clientX - r.left) + "px"); S(el).setProperty("--sy", (e.clientY - r.top) + "px");
       }, { passive: true });
     }
 
     /* tilt with glare */
     if (fine) $$("[data-tilt],.lp-panel figure").forEach(el => {
-      el.setAttribute("data-tilt", ""); if (getComputedStyle(el).position === "static") el.style.position = "relative";
+      el.setAttribute("data-tilt", ""); if (getComputedStyle(el).position === "static") S(el).position = "relative";
       const g = document.createElement("span"); g.className = "rw-glare"; g.setAttribute("aria-hidden", "true"); el.appendChild(g);
       const max = 9;
       el.addEventListener("pointermove", e => {
         const r = el.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
-        el.classList.add("tilting"); el.style.transform = `perspective(900px) rotateX(${((.5 - py) * max).toFixed(2)}deg) rotateY(${((px - .5) * max * 1.2).toFixed(2)}deg) translateZ(0)`;
-        el.style.setProperty("--gx", px * 100 + "%"); el.style.setProperty("--gy", py * 100 + "%");
+        el.classList.add("tilting"); S(el).transform = `perspective(900px) rotateX(${((.5 - py) * max).toFixed(2)}deg) rotateY(${((px - .5) * max * 1.2).toFixed(2)}deg) translateZ(0)`;
+        S(el).setProperty("--gx", px * 100 + "%"); S(el).setProperty("--gy", py * 100 + "%");
       });
-      el.addEventListener("pointerleave", () => { el.classList.remove("tilting"); el.style.transform = ""; });
+      el.addEventListener("pointerleave", () => { el.classList.remove("tilting"); S(el).transform = ""; });
     });
 
     /* magnetic call-to-action */
@@ -114,7 +116,7 @@
       const targets = $$(".lp-rows>*,.lp-steps>li,.lp-panel figure,.lp-why a,.lp-status,.gd-tr,.dx-strip>div,.dx-next,.pg-card,.dx-list,.grid>.glass,.grid>div>.glass,.cmp,.tk-wrap section,.rp-pri>li,.rp-good>li").filter(el => !el.classList.contains("rv") && !el.closest(".rm,.film"));
       targets.forEach(el => {
         const p = el.parentElement, n = groups.get(p) || 0; groups.set(p, n + 1);
-        el.style.setProperty("--d", Math.min(n, 8) * .07 + "s");
+        S(el).setProperty("--d", Math.min(n, 8) * .07 + "s");
         el.classList.add("m-pre"); if (el.matches(".lp-panel figure")) el.classList.add("m-wipe");
       });
       const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { const t = e.target; t.classList.add("m-in"); io.unobserve(t); setTimeout(() => t.classList.remove("m-pre", "m-in", "m-wipe", "m-left"), 1500); } }), { threshold: .12, rootMargin: "0px 0px -6% 0px" });

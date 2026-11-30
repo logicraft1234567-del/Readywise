@@ -23,6 +23,7 @@
     $("n-today").textContent=today.length; $("n-later").textContent=later.length;
     const mark=(location.hash.match(/^#t(\d+)$/)||[])[1]; if(mark){ const c=document.querySelector(`[data-card="${mark}"]`); if(c){ const d=c.closest("details"); if(d)d.open=true; c.classList.add("tk-flash"); c.scrollIntoView({block:"center"}); } }
   }
+  if(!$("l-today"))return;   // no tasks yet: the empty message is shown instead of the lists
   draw(); document.addEventListener("rw:task",e=>{draw(); if(e.detail&&e.detail.done){const c=$("c-done"); if(c){c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump")}}});
 });</script>
 {% endblock %}
