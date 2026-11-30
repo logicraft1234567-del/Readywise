@@ -58,9 +58,9 @@
     const root = document.getElementById(cfg.id); if (!root) return;
     const stage = root.querySelector(".st-stage"), cam = root.querySelector(".st-cam"), flashEl = root.querySelector(".st-flash"), fx = root.querySelector(".st-fx");
     const segsBox = root.querySelector(".st-segs"), ppBtn = root.querySelector("[data-pp]"), sndBtn = root.querySelector("[data-snd]"), voBtn = root.querySelector("[data-vo]");
-    const team = [...document.querySelectorAll("#film-team span")].map(s => ({ n: s.dataset.n, r: s.dataset.r, img: s.dataset.img }));
+    const cast = [...document.querySelectorAll("#film-cast span")].map(s => ({ n: s.dataset.n, r: s.dataset.r, img: s.dataset.img }));
     const W = t => t.split(" ").map(x => `<span class="w">${x} </span>`).join("");
-    const scenes = cfg.make({ team, W, cta: root.dataset.cta });
+    const scenes = cfg.make({ cast, W, cta: root.dataset.cta });
     const DUR = scenes.map(s => s.d), N = DUR.length, START = DUR.reduce((a, d, i) => (a.push(i ? a[i - 1] + DUR[i - 1] : 0), a), []);
     segsBox.innerHTML = DUR.map((_, i) => `<button type="button" aria-label="Chapter ${i + 1}"><i></i></button>`).join(""); const segs = [...segsBox.children];
     const $q = (e, s) => e.querySelector(s), $$ = (e, s) => [...e.querySelectorAll(s)];
@@ -87,7 +87,7 @@
       snd(t0, () => { Aud.set(level(i), isMajor(i)); speak(i); fxLevel = fxl(i); });
       const words = $$(el, ".big:not([data-manual]) .w"); if (words.length) tl.from(words, { yPercent: 70, autoAlpha: 0, duration: .7, stagger: .09 }, t0 + .3);
     });
-    const H = { tl, $q, $$, shake, flash, snd, typeText, Aud, team, REDUCE, root };
+    const H = { tl, $q, $$, shake, flash, snd, typeText, Aud, cast, REDUCE, root };
     scenes.forEach((s, i) => s.build && s.build(Object.assign({ el: els[i], t0: START[i], d: DUR[i], i }, H)));
 
     function segFill(t) { segs.forEach((b, i) => { const p = Math.min(1, Math.max(0, (t - START[i]) / DUR[i])); b.firstElementChild.style.width = (p * 100) + "%"; }); }

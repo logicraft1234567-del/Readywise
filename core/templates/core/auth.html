@@ -3,7 +3,7 @@
 {% block body %}<div class="au">
 <aside class="au-art"><video class="au-vid" data-src="{% static 'video/reveal.mp4' %}" poster="{% static 'img/reveal-poster.jpg' %}" muted playsinline preload="none" aria-hidden="true"></video><a class="logo" href="{% url 'landing' %}"><img src="{% static 'img/mark.svg' %}" alt="">ReadyWise</a>
  <div><h2>Walk in already ready.</h2><ul><li><i data-lucide="check" width="18"></i>Research with sources, each marked confirmed, candidate-reported or inferred.</li><li><i data-lucide="check" width="18"></i>A panel of up to three interviewers, chosen from your research.</li><li><i data-lucide="check" width="18"></i>A plan that rewrites itself when you struggle or miss a day.</li></ul></div>
- <div class="faces" aria-hidden="true">{% for i in team %}<img src="{% static i.image %}" alt="">{% endfor %}</div></aside>
+ <div class="faces" aria-hidden="true">{% for i in cast %}<img src="{% static i.image %}" alt="">{% endfor %}</div></aside>
 <div class="au-form"><form method="post">{% csrf_token %}
  <a class="logo lg:hidden" href="{% url 'landing' %}" style="margin-bottom:2rem"><img src="{% static 'img/mark.svg' %}" alt="">ReadyWise</a>
  <h1>{% if mode == 'register' %}Create your account{% else %}Welcome back{% endif %}</h1>

@@ -47,7 +47,6 @@ class Workspace(models.Model):
     research_cache = models.JSONField(default=dict, blank=True)   # notes of the research angles already finished, so a run that hit a rate limit resumes instead of starting over
     docs_plan = models.JSONField(default=list, blank=True)   # documents the quick check in the new-interview flow found; the full research later adds to or replaces them
     details = models.JSONField(default=dict, blank=True); documents = models.JSONField(default=dict, blank=True); allocation = models.JSONField(default=dict, blank=True); known_interviewers = models.TextField(blank=True)
-    scheduled_at = models.DateTimeField(null=True, blank=True)   # the time the whole team agreed on for the practice interview
     created = models.DateTimeField(auto_now_add=True)
     def weights(self):
         from .services import kinds
@@ -70,7 +69,6 @@ class PrepTask(models.Model):
     done = models.BooleanField(default=False); priority = models.IntegerField(default=5); auto_added = models.BooleanField(default=False)
     completed_at = models.DateTimeField(null=True, blank=True)   # when it was ticked off: drives the progress graphs
     orig_due = models.DateField(null=True, blank=True)           # the day it was first planned for, set when a missed task is moved forward
-    assignee = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_tasks")   # who does it in a team; empty means the whole team (or a solo plan)
     query = models.CharField(max_length=160, blank=True, default="")        # a short search phrase for the "read" and "watch" links under the task
     class Meta: ordering = ["due", "-priority", "id"]
 
@@ -117,21 +115,43 @@ class Contact(models.Model):
     name = models.CharField(max_length=80); email = models.EmailField(); message = models.TextField(); created = models.DateTimeField(auto_now_add=True)
 
 
-class TeamMember(models.Model):
-    """A teammate who presents together with the coordinator (the workspace owner). Invited by Gmail or any email; shares the workspace once they accept."""
-    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="team")
-    email = models.EmailField(); user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="team_roles")
-    name = models.CharField(max_length=80, blank=True)
-    status = models.CharField(max_length=10, default="invited")   # invited / accepted / declined
-    part = models.TextField(blank=True)                           # what this person will present or cover, in their own words
-    details = models.JSONField(default=dict, blank=True)
-    invited_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name="invites_sent")
-    created = models.DateTimeField(auto_now_add=True); responded_at = models.DateTimeField(null=True, blank=True)
-    class Meta: unique_together = ("workspace", "email")
+class NoteClear(models.Model):
+    """A notification the person cleared from the bell. `sig` is the notification's key plus a fingerprint of its text, so if the text changes (a task moved again, the count changed) it shows once more."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="cleared_notes")
+    sig = models.CharField(max_length=190)
+    created = models.DateTimeField(auto_now_add=True)
 
-class TimeSlot(models.Model):
-    """A time proposed for the team's practice interview. It is confirmed when every accepted member (and the coordinator) has said yes."""
-    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="slots")
-    starts = models.DateTimeField(); proposed_by = models.ForeignKey(User, on_delete=models.CASCADE)
-    votes = models.JSONField(default=dict, blank=True)   # {"<user id>": "yes" | "no"}
-    chosen = models.BooleanField(default=False); created = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        unique_together = ("user", "sig")
+
+
+class EnvEvent(models.Model):
+    """One continuous environmental occurrence during an interview (someone out of view, loud noise, a second voice...). Metadata only: no audio, no video.
+    Written by core/services/environment.py; never read by the scoring code, so it cannot change a performance score."""
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="env_events")
+    cid = models.CharField(max_length=40)                    # the browser's id for this occurrence, so a later update changes the same row
+    kind = models.CharField(max_length=32)
+    source = models.CharField(max_length=10)                 # visual / audio / combined
+    severity = models.CharField(max_length=8, default="info")  # info / minor / major
+    confidence = models.FloatField(default=0.0)
+    start_s = models.FloatField(default=0.0)                 # seconds from the start of the interview
+    end_s = models.FloatField(null=True, blank=True)         # null while it is still going on
+    description = models.CharField(max_length=300, blank=True)
+    meta = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["start_s", "id"]
+        constraints = [models.UniqueConstraint(fields=["session", "cid"], name="uniq_envevent_cid")]
+        indexes = [models.Index(fields=["session", "start_s"], name="envevent_sess_start")]
+
+
+class EnvSummary(models.Model):
+    """What the candidate agreed to, a coarse timeline and the totals of one interview's environmental observations. Shown in its own part of the report."""
+    session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="env")
+    consent = models.JSONField(default=dict, blank=True)     # what was on: vision, separate microphone, sound model, live interviewer
+    series = models.JSONField(default=dict, blank=True)      # {"rows": [[t, noise 0-100, faces, visible, brightness, away], ...]}
+    metrics = models.JSONField(default=dict, blank=True)     # totals, computed when the interview ends
+    status = models.CharField(max_length=12, default="recording")  # recording / off / final
+    updated_at = models.DateTimeField(auto_now=True)

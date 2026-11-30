@@ -28,11 +28,6 @@ def research_task(ws_id):
 @shared_task
 def plan_task(ws_id):
     _tracked(ws_id, agents.prepare)
-    try:   # a team's plan is shared out between everyone as soon as it exists
-        from .models import Workspace
-        from .services import team
-        team.split_tasks(Workspace.objects.get(pk=ws_id))
-    except Exception: pass
 
 _PRE = {}   # session id -> (turn count, future): an evaluation started early, while the closing words are spoken
 

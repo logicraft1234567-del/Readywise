@@ -1,1 +1,7 @@
-{% load static %}<div class="glass card text-center"><img class="avatar" src="{% static i.image %}" alt="{{ i.name }}"><h3 class="text-lg mt-3">{{ i.name }}</h3><div class="text-sm font-semibold text-blue-600">{{ i.position }}</div><p class="text-xs mt-2" style="color:var(--mut)">{{ i.personality }}</p><span class="chip mt-3">{{ i.get_difficulty_display }}</span></div>
+{% load static rw %}<article class="glass card iv-card" data-tilt>
+  <div class="iv-photo"><img class="avatar" src="{% static i.image %}" alt="{{ i.name }}" loading="lazy"><span class="iv-lvl" title="{{ i.get_difficulty_display }} difficulty" aria-label="{{ i.get_difficulty_display }} difficulty">{% with n=i|level %}<i class="{% if n >= 1 %}on{% endif %}"></i><i class="{% if n >= 2 %}on{% endif %}"></i><i class="{% if n >= 3 %}on{% endif %}"></i>{% endwith %}</span></div>
+  <h3 class="iv-name">{{ i.name }}</h3>
+  <div class="iv-role">{{ i.position }}</div>
+  <p class="iv-bio">{{ i.personality }}</p>
+  <div class="iv-tags">{% for s in i|skills %}<span class="chip">{{ s }}</span>{% endfor %}</div>
+</article>

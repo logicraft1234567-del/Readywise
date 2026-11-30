@@ -57,13 +57,14 @@ const Vis={ready:false,loading:null,run:false,v:null,s:{n:0,present:0,look:0,loo
  init(){if(this.loading)return this.loading;this.loading=(async()=>{try{for(let i=0;i<50&&!window.faceapi;i++)await new Promise(r=>setTimeout(r,100));if(!window.faceapi)return false;await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri(VMODEL),faceapi.nets.faceLandmark68TinyNet.loadFromUri(VMODEL),faceapi.nets.faceExpressionNet.loadFromUri(VMODEL)]);this.ready=true}catch(e){console.warn("Face tracking unavailable",e)}return this.ready})();return this.loading},
  /* One look at the camera. Detection and the finer measurements are separate: a face that is found always counts as "in frame", even when the landmarks fail. Dim rooms are brightened first, and a second, more sensitive pass runs before a face is declared missing. */
  frame(video){const W=320,H=Math.round(320*video.videoHeight/video.videoWidth)||240,c=this.cv||(this.cv=document.createElement("canvas"));if(c.width!==W||c.height!==H){c.width=W;c.height=H}const x=c.getContext("2d",{willReadFrequently:true});x.filter="none";x.drawImage(video,0,0,W,H);
-  let lum=128;try{const d=x.getImageData(0,0,W,H).data;let t=0,n=0;for(let i=0;i<d.length;i+=64){t+=d[i]*.3+d[i+1]*.59+d[i+2]*.11;n++}lum=t/Math.max(1,n)}catch(e){}this.lum=lum;
+  let lum=128,sd=30;try{const d=x.getImageData(0,0,W,H).data;let t=0,t2=0,n=0;for(let i=0;i<d.length;i+=64){const y=d[i]*.3+d[i+1]*.59+d[i+2]*.11;t+=y;t2+=y*y;n++}lum=t/Math.max(1,n);sd=Math.sqrt(Math.max(0,t2/Math.max(1,n)-lum*lum))}catch(e){}this.lum=lum;this.lumStd=sd;
   if(lum<100&&"filter"in x){x.filter="brightness("+Math.min(2.4,115/Math.max(25,lum)).toFixed(2)+") contrast(1.2)";x.drawImage(video,0,0,W,H);x.filter="none"}return c},
  async detect(video){const c=this.frame(video);
-  for(const o of[{inputSize:320,scoreThreshold:.3},{inputSize:416,scoreThreshold:.2}]){const opt=new faceapi.TinyFaceDetectorOptions(o);let d=null;
-   try{d=await faceapi.detectSingleFace(c,opt).withFaceLandmarks(true).withFaceExpressions()}catch(e){try{if(await faceapi.detectSingleFace(c,opt))return{present:true,look:null,expr:"neutral"}}catch(e2){}continue}
+  for(const o of[{inputSize:320,scoreThreshold:.3},{inputSize:416,scoreThreshold:.2}]){const opt=new faceapi.TinyFaceDetectorOptions(o);let d=null,all=[];
+   try{all=await faceapi.detectAllFaces(c,opt).withFaceLandmarks(true).withFaceExpressions();d=all.slice().sort((a,b)=>b.detection.box.width*b.detection.box.height-a.detection.box.width*a.detection.box.height)[0]||null}catch(e){try{if(await faceapi.detectSingleFace(c,opt))return{present:true,look:null,expr:"neutral"}}catch(e2){}continue}
    if(!d)continue;const p=d.landmarks.positions,nose=p[30],le=p[36],re=p[45],chin=p[8],ed=Math.hypot(re.x-le.x,re.y-le.y)||1,yaw=(nose.x-(le.x+re.x)/2)/ed,my=(le.y+re.y)/2,pitch=(nose.y-my)/((chin.y-my)||1);
-   const top=Object.entries(d.expressions).sort((a,b)=>b[1]-a[1])[0];return{present:true,yaw,pitch,look:this.facing(yaw,pitch),expr:top&&top[1]>.5?top[0]:"neutral"}}
+   const top=Object.entries(d.expressions).sort((a,b)=>b[1]-a[1])[0];const bb=d.detection.box,big=bb.width*bb.height,nf=all.filter(f=>f.detection.score>=.5&&f.detection.box.width*f.detection.box.height>=.08*big).length;   /* other faces count when they are not tiny specks: a face at least ~8% of the main face's area */
+   return{present:true,yaw,pitch,look:this.facing(yaw,pitch),expr:top&&top[1]>.5?top[0]:"neutral",faces:Math.max(1,nf),box:{x:bb.x,y:bb.y,w:bb.width,h:bb.height},W:c.width,H:c.height}}
   return{present:false,look:null,expr:"neutral"}},
  /* "Facing the screen" is measured against how THIS person sits, not against a fixed ideal: laptop cameras sit below the eyes and people read the screen from slightly off-centre. The first ~6 seconds set the baseline. */
  facing(yaw,pitch){if(!this.base){this.cal.push([yaw,pitch]);if(this.cal.length>=24){const m=a=>a.slice().sort((x,y)=>x-y)[a.length>>1];this.base={yaw:m(this.cal.map(a=>a[0])),pitch:m(this.cal.map(a=>a[1]))}}return Math.abs(yaw)<.45&&pitch>.12&&pitch<.95}
@@ -71,7 +72,7 @@ const Vis={ready:false,loading:null,run:false,v:null,s:{n:0,present:0,look:0,loo
  async once(video){if(!await this.init())return null;try{for(let i=0;i<10;i++){await new Promise(r=>setTimeout(r,400));if(!video.videoWidth||video.readyState<2)continue;const r=await this.detect(video);if(r.present)return true}return this.lum<45?"dark":false}catch(e){return null}},
  async start(video){if(!await this.init()){$("vchip").textContent="Face tracking unavailable";return}this.v=video;this.run=true;this.lastSeen=Date.now();this.tick()},
  async tick(){if(!this.run)return;const t0=performance.now();
-  try{if(this.v.videoWidth&&this.v.readyState>=2&&!document.hidden){const r=await this.detect(this.v),now=Date.now();
+  try{if(this.v.videoWidth&&this.v.readyState>=2&&!document.hidden){const r=await this.detect(this.v),now=Date.now();this.last=r;this.lastAt=now;
     if(r.present)this.lastSeen=now;
     const grace=now-this.lastSeen<3000,    /* a face seen in the last 3 seconds still counts: one missed frame, a blink or a glance down is not leaving the room */
           shown=r.present||grace;this.cur=shown?{present:true,look:r.present?r.look:this.cur.look,expr:r.present?r.expr:this.cur.expr}:{present:false,look:null,expr:"neutral"};
@@ -84,7 +85,7 @@ const Vis={ready:false,loading:null,run:false,v:null,s:{n:0,present:0,look:0,loo
  react(){const c=this.cur,chip=$("vchip"),gone=!c.present&&this.absentSince&&Date.now()-this.absentSince>4000,dark=this.lum<45;chip.className="chip"+(gone?" warn":"");
   chip.textContent=!c.present?(gone?(dark?"Too dark to see you":"Not in view"):"Looking for you…"):"In frame"+(c.look===null?"":" · "+(c.look?"facing screen":"looking away"))+" · "+c.expr;
   if(gone&&phase==="answering"&&Date.now()-this.absentSince>12000&&Date.now()-this.nudgeAt>45000){this.nudgeAt=Date.now();$("state").textContent="The panel can't see you. Please come back into the frame.";if(current)browserSay(current.speaker,"Are you still there?",()=>{})}},
- summary(){const s=this.s;if(!s.n)return null;const e={};for(const[k,v]of Object.entries(s.expr)){const pc=Math.round(100*v/Math.max(1,s.present));if(pc>=5)e[k]=pc}return{samples:s.n,present_pct:Math.round(1000*s.present/s.n)/10,eye_contact_pct:s.lookN?Math.round(1000*s.look/s.lookN)/10:0,away_events:s.away,expressions:e}},
+ summary(){const s=this.s;if(!s.n||this.envOnly)return null;const e={};for(const[k,v]of Object.entries(s.expr)){const pc=Math.round(100*v/Math.max(1,s.present));if(pc>=5)e[k]=pc}return{samples:s.n,present_pct:Math.round(1000*s.present/s.n)/10,eye_contact_pct:s.lookN?Math.round(1000*s.look/s.lookN)/10:0,away_events:s.away,expressions:e}},
  stop(){this.run=false}};
 /* ---------- the stage ---------- */
 function buildStage() {
@@ -97,13 +98,12 @@ function buildStage() {
    On a phone (a narrow or short screen) the same rule shrinks the squares until everyone is visible at once; the name plates simplify when a square gets small. */
 function layoutSquares() {
   const a = document.querySelector(".rm-arena"); if (!a) return; const host = a.parentElement, cs = getComputedStyle(host);
-  const phone = innerWidth <= 700 || (innerHeight <= 500 && innerWidth <= 950);   // a phone, portrait or landscape
   const n = PANEL.length + 1, gap = innerWidth <= 900 ? 8 : 12, W = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = a.clientHeight; if (W <= 0 || !H) return;
-  const CAP = phone ? 132 : 900;   // on a phone the squares stay small so the controls and every person fit on one screen
-  let best = 0, cols = Math.min(2, n);
-  for (let c = 1; c <= Math.min(2, n); c++) { const r = Math.ceil(n / c), s = Math.min(CAP, (W - gap * (c - 1)) / c, (H - gap * (r - 1)) / r); if (phone ? s >= best - 1 : s > best + 1) { best = s; cols = c; } }   // at most 2 columns; on a phone a tie goes to more columns (side by side)
-  const sq = Math.max(phone ? 64 : 56, Math.floor(phone ? best * .94 : Math.min(best, 900)));
-  a.style.setProperty("--sq", sq + "px"); a.style.setProperty("--cols", cols); a.dataset.size = sq < (phone ? 140 : 120) ? "xs" : sq < 190 ? "s" : "l";   // the grid is exactly as wide as its columns, so the squares form clean rows
+  let best = 0, cols = Math.min(2, n); const phone = innerWidth <= 900;
+  for (let c = 1; c <= Math.min(2, n); c++) { const r = Math.ceil(n / c), s = Math.min((W - gap * (c - 1)) / c, (H - gap * (r - 1)) / r); if (s > best + 1) { best = s; cols = c; } }   // at most 2 columns
+  if (phone && n > 1) { cols = Math.min(2, n); const r = Math.ceil(n / cols); best = Math.min((W - gap * (cols - 1)) / cols, (H - gap * (r - 1)) / r); }
+      const sq = Math.max(56, Math.floor(Math.min(best * (phone ? .9 : 1), 900)));
+  a.style.setProperty("--sq", sq + "px"); a.style.setProperty("--cols", cols); a.dataset.size = sq < 120 ? "xs" : sq < 200 ? "s" : "l";   // the grid is exactly as wide as its columns, so the squares form clean rows
 }
 window.addEventListener("resize", layoutSquares);
 if (window.ResizeObserver) { const _a = document.querySelector(".rm-arena"); if (_a) { new ResizeObserver(layoutSquares).observe(_a); new ResizeObserver(layoutSquares).observe(_a.parentElement); } }
@@ -156,6 +156,7 @@ function stopSpeech() { token++; try { speechSynthesis.cancel(); } catch (e) { }
 async function next(answer, tag) {
   phase = "thinking"; setState("The panel is thinking…"); setSpeaker(null); $("send").disabled = true; $("pip").classList.remove("talking"); $("mestate").textContent = "Ready";
   try {
+    try { if (typeof Env !== "undefined" && Env.active) await Env.flush(700); } catch (e) { }   // the newest room events reach the server before the next question is written
     const d = await post(`/room/${SID}/turn/`, { answer, tag, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined }); if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d);
     logMsg(d.speaker.name + ", " + d.speaker.position, d.text, "i"); caption(d.text); setSpeaker(d.speaker.id); setState(d.speaker.name + " is speaking" + (ALLOW_INT && cap ? " (start talking to interrupt)" : ""));
     if (d.challenge) openBench(d.challenge);
@@ -171,7 +172,7 @@ function startAnswer(fromBarge) {
 }
 function bargeIn(manual) {
   if (phase !== "speaking" || (current && current.end)) return;   // the closing words are never interrupted const who = lastSpeaker; stopSpeech(); interrupted = true;
-  startAnswer(!manual); setState("You have the floor."); if (manual && !cap) toast("Type your answer, then press Send.");
+  startAnswer(!manual); setState("Your turn."); if (manual && !cap) toast("Type your answer, then press Send.");
 }
 async function doneAnswering() {
   if (phase === "error" && retryNext) { next(null); return; }
@@ -279,11 +280,11 @@ async function begin() {
   if (!stream && !cap) await checkDevices();
   ALLOW_INT = $("allowint").checked && !!cap; AUTO = $("autosend").checked; PAUSE = +$("pause").value; wantRec = $("consent").checked && !!stream;
   $("setup").classList.add("hidden"); $("live").classList.remove("hidden"); buildStage(); setState("Your panel is joining…");
-  if (stream && stream.getVideoTracks().length) { $("me").srcObject = stream; if ($("vtrack").checked) Vis.start($("me")); else $("vchip").textContent = "Face tracking off"; } else $("pip").classList.add("nocam");
+  if (stream && stream.getVideoTracks().length) { $("me").srcObject = stream; if ($("vtrack").checked) Vis.start($("me")); else if (!(typeof Env !== "undefined" && Env.armed())) $("vchip").textContent = "Face tracking off"; } else $("pip").classList.add("nocam");
   if (wantRec && window.MediaRecorder) { rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start(1000); }
   if ($("vconsent").checked && stream && stream.getVideoTracks().length) { const cv = document.createElement("canvas"), snap = () => { const v = $("me"); if (camOff || FRAMES.length >= 5 || !v.videoWidth) return; cv.width = 320; cv.height = Math.round(320 * v.videoHeight / v.videoWidth); cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); FRAMES.push(cv.toDataURL("image/jpeg", .6).split(",")[1]); }; setTimeout(snap, 8000); setInterval(snap, 40000); }
   if (cap) cap.close();  // the setup test window is done
-  rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: () => { t0 = Date.now(); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); } });
+  rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: () => { t0 = Date.now(); if (typeof Env !== "undefined") Env.start().catch(() => { }); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); } });
 }
 /* ---------- closing the meeting: everyone leaves, then the AI works while an animation plays until the report is ready ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -307,7 +308,7 @@ function showEnding(title) {
 function hideEnding() { clearInterval(endT); const o = $("rm-end"); if (o) { o.classList.remove("on"); setTimeout(() => o.remove(), 500); } }
 function endByUser() { finish(true); }   // End interview: the panel leaves, then the animation plays until the report is ready
 async function finish(byUser, reason) {   // reason: why the interviewer ended it ("finished" or "unprofessional"), empty when the clock or the candidate did
-  if (ending) return; ending = true; phase = "idle"; Vis.stop(); clearInterval(answerTimer); clearInterval(benchT); stopSpeech(); setSpeaker(null); $("limitbox").textContent = ""; $("live").classList.remove("build");
+  if (ending) return; ending = true; phase = "idle"; Vis.stop(); const envDone = (typeof Env !== "undefined" && Env.active) ? Env.finish().catch(() => { }) : Promise.resolve(); clearInterval(answerTimer); clearInterval(benchT); stopSpeech(); setSpeaker(null); $("limitbox").textContent = ""; $("live").classList.remove("build");
   document.querySelectorAll(".rm-ctl .rm-btn").forEach(b => b.disabled = true); $("typebox").classList.remove("show");
   setState(byUser ? "You ended the interview." : reason === "unprofessional" ? "The interviewer ended the interview." : "The interview has ended.");
   const liveStop = (typeof Live !== "undefined" && Live.active) ? Live.stop() : Promise.resolve();   // saves the last words while the panel leaves
@@ -318,7 +319,7 @@ async function finish(byUser, reason) {   // reason: why the interviewer ended i
   if (chunks.length) { const f = new FormData(); f.append("rec", new Blob(chunks, { type: "video/webm" }), "session.webm"); upload = post(`/room/${SID}/recording/`, f, true).catch(() => { }); }
   if (stream) stream.getTracks().forEach(t => t.stop());
   try {
-    const d = await post(`/room/${SID}/finish/`, { frames: FRAMES, camera: Vis.summary(), reason: reason || "" });
+    await envDone; const d = await post(`/room/${SID}/finish/`, { frames: FRAMES, camera: Vis.summary(), reason: reason || "" });
     if (d.job) await pollJob(d.job, () => { }, 350); await Promise.race([upload, new Promise(r => setTimeout(r, 3000))]);
     await shown; $("rm-end").classList.add("done"); await sleep(700); location.href = d.url;   // the animation always plays to its end before the report opens
   } catch (e) { toast(e.message, true); hideEnding(); ending = false; document.querySelectorAll(".rm-ctl .rm-btn").forEach(b => b.disabled = false); }

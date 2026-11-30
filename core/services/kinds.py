@@ -269,11 +269,11 @@ PROFILES = {
            F("model", "Business model", "How you make money and your price", "text", "e.g. 10% commission per completed sale, average sale $200", sec=OPP),
            F("traction", "Traction", "Traction so far (users, revenue, pilots, waitlist). Write 'none' if none.", "textarea", "Numbers and dates, not adjectives", sec=YOU),
            F("rivals", "Alternatives", "What do customers use today instead, and who competes with you?", "textarea", "Name real alternatives, even if they are not startups", sec=YOU),
-           F("team", "Team", "Who is on the team and why are you the right people?", "textarea", sec=YOU),
+           F("founders", "Founders", "Who is building this and why are you the right person to do it?", "textarea", sec=YOU),
            F("raising", "The ask", "What you are asking for and what it funds", "textarea", "e.g. $250k for 12 months: 50% product, 30% launch and marketing, 20% legal and operations", sec=INT, req=True),
            F("numbers", "Numbers known", "Numbers you already know (market size, margins, cost per customer, runway)", "textarea", "Write what you have, even rough, and say where it came from", sec=INT),
            F("risk", "Biggest risk", "The biggest risk to the business", "text", sec=INT), WORRY],
-   guide="Investor Q&A. Probe the problem and customer evidence, market size, traction metrics, unit economics and business model, competition and moat, team, use of funds, valuation logic, biggest risk and exit path. Interrupt vague claims and ask for numbers. Sceptical but fair.",
+   guide="Investor Q&A. Probe the problem and customer evidence, market size, traction metrics, unit economics and business model, competition and moat, the founders, use of funds, valuation logic, biggest risk and exit path. Interrupt vague claims and ask for numbers. Sceptical but fair.",
    research="the investor's thesis and portfolio, the startup's market with real figures, competitors, stage benchmarks and the questions investors ask founders",
    plan=[P("The investor or programme", "The investor's or accelerator's thesis, portfolio, stage and typical cheque size, partners' backgrounds, what they say they look for, and recent deals."),
          P("Your market, with numbers", "Market size and growth for this startup's space (TAM, SAM and a realistic first-year SOM), key trends and regulation. Give specific figures with the source and year, and say clearly when a figure is old or disputed."),
@@ -328,7 +328,7 @@ PROFILES = {
 import copy as _copy
 
 def _hackathon():
-    """Hackathon presentation: a team demos what it built and judges question it. Built from the investor-pitch profile, with its own fields, research angles and scoring."""
+    """Hackathon presentation: you demo what you built and judges question it. Built from the investor-pitch profile, with its own fields, research angles and scoring."""
     p = _copy.deepcopy(PROFILES["pitch"])
     p.update(label="Hackathon presentation", icon="trophy", blurb="Demo day and judges' Q&A", company_label="Your project name", position_label="Hackathon or event, for example ETHGlobal, a university hackathon or a company challenge",
              doc_label="Slides, README or project write-up", duration=15, format="Demo + judges' Q&A", base="standard", panel=["Peter", "Victoria", "Alex"])
@@ -339,30 +339,29 @@ def _hackathon():
                    F("stack", "Tech and APIs", "Tech stack, APIs and tools you used", "text", "e.g. React, FastAPI, Postgres, Twilio, an LLM API", sec=OPP),
                    F("users", "Users and validation", "Who it is for, and anything that shows they want it (interviews, signups, a pilot). Write 'none' if none.", "textarea", sec=YOU),
                    F("rivals", "Alternatives", "What people use today instead, and who else is solving this?", "textarea", "Name real products, even big ones", sec=YOU),
-                   F("team", "Team", "Who is on the team and who built what?", "textarea", sec=YOU),
+                   F("built", "Your part", "What did you personally build, decide or design?", "textarea", sec=YOU),
                    F("next", "After the hackathon", "What happens next: will you keep building it, and how would it make money or reach users?", "textarea", sec=INT, req=True),
                    F("risk", "Biggest weakness", "The biggest weakness or risk of the project", "text", sec=INT), WORRY]
-    p["guide"] = "Hackathon judging panel. Judges watch a short demo and then ask about the problem, who needs it, what really works versus what is mocked, technical depth and choices, why this team, what makes it different from existing products, and what happens after the event. Time is short, so questions are direct. Fair, curious and quick to spot an overclaim."
-    p["research"] = "the hackathon or event, its track and judging criteria, the product's space, the real products that compete with it, and the questions judges ask teams"
+    p["guide"] = "Hackathon judging panel. Judges watch a short demo and then ask about the problem, who needs it, what really works versus what is mocked, technical depth and choices, why you, what makes it different from existing products, and what happens after the event. Time is short, so questions are direct. Fair, curious and quick to spot an overclaim."
+    p["research"] = "the hackathon or event, its track and judging criteria, the product's space, the real products that compete with it, and the questions judges ask builders"
     p["plan"] = [P("The hackathon and its judges", "The event, its track or theme, sponsors, judging criteria, past winners and what judges say they reward, with the year and source."),
                  P("The problem space", "Who has this problem, how big it is, and the best available figures with year and source. Say when a figure is old or disputed."),
                  P("Competitors and alternatives", "Real products and past hackathon projects that solve the same problem for the same users, how they differ and what they lack."),
                  P("Technical choices and feasibility", "Whether the approach and the tools named are sound, common pitfalls for this kind of build, and what judges commonly test in a live demo."),
-                 P("Judges' questions and objections", "Questions and objections judges raise with teams at events like this, and what a convincing reply contains.")]
+                 P("Judges' questions and objections", "Questions and objections judges raise with presenters at events like this, and what a convincing reply contains.")]
     p["sections"] = [S("investor", "Event and judges", "landmark", "The event, track, judging criteria and what past winners did"),
                      S("market", "The problem space in numbers", "bar-chart-3", "Sized with source and year; flag old or disputed figures"),
                      S("competition", "Competitors and your edge", "swords", "Who you will be compared to and where you win or lose"),
                      S("objections", "Likely judge questions and strong answers", "shield-alert", "What judges will push on and what a convincing reply contains"),
                      S("reports", "What people who did this say", "messages-square", "Experiences, real questions and tips from forums, reviews and videos. Name the source and how many separate accounts agree; label as candidate-reported"),
-                     S("fit", "Gaps in your presentation right now", "target", "Vague claims, a demo that could fail and unanswered questions in what the team wrote")]
+                     S("fit", "Gaps in your presentation right now", "target", "Vague claims, a demo that could fail and unanswered questions in what you wrote")]
     p["evidence"] = dict(where="Devpost, Reddit (r/hackathon), organisers' blogs, winners' write-ups and judges' posts", video="hackathon demo day judges questions; winning hackathon pitch; what judges ask at {position}")
     p["anim"] = dict(sig="bars", c=["#f59e0b", "#ef4444", "#8b5cf6"], title="Studying your event and rivals", speed=1.0)
-    p["eval"] = "clarity of the problem, what truly works in the demo, technical depth, awareness of real competitors, team story, handling hard questions without overclaiming"
+    p["eval"] = "clarity of the problem, what truly works in the demo, technical depth, awareness of real competitors, your own story, handling hard questions without overclaiming"
     p["weights"] = dict(technical=8, system_design=5, communication=8, behavioural=3, strategic=7, company=5)
     return p
 
 PROFILES["hackathon"] = _hackathon()
-TEAM_KINDS = ("pitch", "hackathon")   # the interview types presented by a team: the new-interview flow asks about teammates for these (a team can be added to any type from the workspace)
 COMPETITOR_KINDS = ("pitch", "hackathon")   # the research understands the product and verifies real competitors for these
 ORDER = ["startup", "employment", "internship", "graduate", "admission", "scholarship", "visa", "fellowship", "pitch", "hackathon", "certification"]
 
@@ -407,7 +406,7 @@ def research_steps(kind):
 # The new-interview flow asks in three parts: your application, why you chose it, then your documents.
 # These are the questions that belong to the second part (the reasons), in the order they are asked.
 WHY_KEYS = {"startup": ["why"], "employment": ["why"], "internship": ["why"], "graduate": ["sector"], "admission": ["statement", "whyuni"],
-            "scholarship": ["goal", "why"], "visa": ["purpose", "ties"], "fellowship": ["fit"], "pitch": ["team"], "hackathon": ["team"], "certification": ["motive"]}
+            "scholarship": ["goal", "why"], "visa": ["purpose", "ties"], "fellowship": ["fit"], "pitch": ["founders"], "hackathon": ["built"], "certification": ["motive"]}
 
 # If the quick document check cannot reach the web or the AI, these are asked instead (the main document, such as the CV, is asked separately).
 DEFAULT_DOCS = {

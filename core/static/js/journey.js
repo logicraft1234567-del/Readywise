@@ -33,7 +33,7 @@
       case "research": return D.researched ? { label: "Continue to the panel", short: "Meet the panel", mid: "Research is done. Now meet the people you'll face.", run: () => connect(id, nx) } : { label: "Run research", short: "Research", mid: "About two minutes: I read the web, forums and videos for you.", run: b => window.rsStart && window.rsStart(b) };
       case "panel": return { label: "Looks good, build my plan", short: "Build my plan", mid: D.panel.length ? "Your panel: " + D.panel.join(", ") : "Your interviewers are chosen for you.", run: () => connect(id, nx) };
       case "plan": return D.has_tasks ? { label: "Start practising", short: "Practise", mid: "Tick tasks as you go. The plan adapts to your results.", run: () => connect(id, nx) } : { label: "Generate my plan", short: "Make my plan", mid: "A day-by-day plan from your research and panel.", run: b => window.act && act(b, D.plan_url) };
-      case "interview": return { label: "Enter the interview room", short: "Enter room", mid: "Camera and mic on. Take a breath, then go.", run: () => { const f = $("#interview form"); f && (f.requestSubmit ? f.requestSubmit() : f.submit()); } };
+      case "interview": return { label: "Enter the interview room", short: "Enter room", mid: "Camera and mic on. Take a breath, then go.", run: () => { const f = $('#interview form[action$="/session/"]'); if (!f) { const p = $("#interview"); p && p.scrollIntoView({ behavior: "smooth", block: "start" }); return; } f.requestSubmit ? f.requestSubmit() : f.submit(); } };   // when the time has passed there is no start form, only the reschedule panel
       default: return { label: "Practise again", short: "Practise", mid: "Every session sharpens these scores.", run: () => connect(id, "interview") };
     }
   }

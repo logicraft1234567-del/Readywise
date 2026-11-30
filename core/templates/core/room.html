@@ -1,5 +1,5 @@
 {% extends 'core/app_base.html' %}{% load static %}{% block title %}Interview room: ReadyWise{% endblock %}{% block shellcls %}focus{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'css/room.css' %}"><link rel="stylesheet" href="{% static 'css/room-glass.css' %}"><script src="{% static 'js/intro.js' %}"></script><script src="{% static 'js/voice.js' %}"></script><script src="{% static 'js/bench.js' %}"></script><script src="{% static 'vendor/faceapi/face-api.js' %}" defer></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/room.css' %}"><link rel="stylesheet" href="{% static 'css/room-glass.css' %}"><script src="{% static 'js/intro.js' %}"></script><script src="{% static 'js/voice.js' %}"></script><script src="{% static 'js/bench.js' %}"></script><link rel="stylesheet" href="{% static 'css/env.css' %}"><script src="{% static 'js/env-audio.js' %}"></script><script src="{% static 'js/env-core.js' %}"></script><script src="{% static 'vendor/faceapi/face-api.js' %}" defer></script>{% endblock %}
 {% block actions %}<a class="btn sm ico-m" href="{% url 'ws' ws.pk %}" aria-label="Leave room" title="Leave room"><i data-lucide="log-out" width="14"></i><span class="bl">Leave room</span></a>{% endblock %}
 {% block content %}
 <div class="rm" id="rm">
@@ -19,6 +19,14 @@
     <div class="rm-opts">
       <label><input type="checkbox" id="allowint"><span>Let me interrupt by speaking. Headphones only. You can always press Interrupt.</span></label>
       <label><input type="checkbox" id="autosend" checked><span>Send my answer when I pause for <select id="pause" aria-label="Pause length"><option value="800">0.8 s</option><option value="1000" selected>1.0 s</option><option value="1300">1.3 s</option><option value="1800">1.8 s</option><option value="2600">2.6 s</option><option value="3800">3.8 s</option></select></span></label>
+      <div class="env-consent"><label><input type="checkbox" id="envconsent" checked><span><b>Room awareness.</b> The panel can notice when your camera view or surroundings make the interview hard to run (you leave the frame, loud background noise, other voices). It is analysed in your browser. Only short event notes are kept, and this is never part of your score.</span></label>
+        <details><summary>What exactly is analysed, and where does it go?</summary><ul>
+          <li><b>Camera:</b> the same in-browser face detection used for eye contact, now also counting faces, brightness and movement. Nobody is identified or recognised, and no face database exists. Pictures are not uploaded for this feature.</li>
+          <li><b>Microphone:</b> sound level and sound type (speech, music, traffic and so on), measured in your browser. No audio is uploaded for this feature. A sound-recognition model may be downloaded from Google when the room opens; your audio is not sent to download it.</li>
+          <li><b>Saved with your session:</b> the type, time, length and confidence of each event, and a coarse level timeline (noise level, people in view). Nothing else. It appears in a separate section of your report.</li>
+          <li><b>Sent to the live voice interviewer (Google Gemini), only if you use it:</b> short text notes such as "background noise is loud". The camera pictures and audio it already receives are covered by the live voice consent below.</li>
+          <li><b>Not a verdict:</b> another person in the room, a glance away or a noise is recorded as a fact, never as cheating or dishonesty.</li>
+          <li><b>Turn it off:</b> untick this box now, or use the Room button during the interview to pause it at any time.</li></ul></details></div>
       <label><input type="checkbox" id="vtrack" checked><span>Face, eye-contact and expression tracking. Runs in your browser, nothing is uploaded.</span></label>
       <label><input type="checkbox" id="consent"><span>Record this session so I can replay it. Recordings stay in your account.</span></label>
       <label><input type="checkbox" id="vconsent"><span>Let ReadyWise analyse up to 5 camera snapshots for presentation feedback. They are sent to Groq and not stored.</span></label>
@@ -32,8 +40,22 @@
   <header class="rm-top">
     <span class="t">{{ ws.title }}</span>
     <div class="rm-prog"><div class="lbl"><span id="qlabel">Introductions</span><span id="limitbox"></span></div><div class="bar"><i id="pbar"></i></div></div>
-    <span class="rm-clock" id="clock">00:00</span>
+    <button type="button" class="env-pill ok" id="envbtn" hidden aria-expanded="false" aria-controls="envpanel"><i class="d" aria-hidden="true"></i><span id="env-sum">Room: normal</span></button><span class="rm-clock" id="clock">00:00</span>
   </header>
+  <div class="env-panel" id="envpanel" hidden role="region" aria-label="Room awareness">
+    <div class="env-head"><b>Room awareness</b><button type="button" id="env-close" aria-label="Close room awareness"><i data-lucide="x" width="16"></i></button></div>
+    <div class="env-grid">
+      <div class="env-row na" id="er-vis"><span>You</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-ppl"><span>People in view</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-noise"><span>Background noise</span><b>Measuring…</b><div class="env-meter"><i class="m"></i></div></div>
+      <div class="env-row na" id="er-voice"><span>Other voices</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-sound"><span>Sound</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-cam"><span>Camera quality</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-head"><span>Head position</span><b>Measuring…</b></div>
+    </div>
+    <h3>Events</h3><ul class="env-events" id="env-events"><li class="none">No events</li></ul>
+    <div class="env-foot"><small id="env-status" role="status">Analysed on this device.</small><button type="button" id="env-toggle" class="rm-btn">Turn monitoring off</button></div>
+  </div>
   <div class="rm-stagecol">
     <div class="rm-arena">
       <div class="rm-stage" id="stage"></div>
@@ -61,7 +83,7 @@
 </div>
 
 <script>
-const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}";
+const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}",WSID={{ ws.pk }};
 </script>
-<script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script>
+<script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script><script src="{% static 'js/env.js' %}"></script>
 {% endblock %}

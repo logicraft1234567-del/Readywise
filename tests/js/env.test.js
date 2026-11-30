@@ -1,0 +1,72 @@
+// Run: node tests/js/env.test.js
+// Room awareness: sound analysis (on synthetic signals) and the event engine (aggregation, merging, cooldowns, notes).
+// The signals are generated, not recorded: they prove the rules behave as designed, not that they are accurate in every real room.
+const A = require("../../core/static/js/env-audio.js"), C = require("../../core/static/js/env-core.js");
+const ok = (c, m) => { if (!c) { console.error("FAIL:", m); process.exitCode = 1 } else console.log("ok  :", m) };
+const sr = 48000, N = 2048; let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296 * 2 - 1 };
+const gen = (sec, fn) => { const n = Math.floor(sec * sr), x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = fn(i / sr, i); return x };
+function voice(amp, f0) { let ph = 0; return t => { const env = Math.pow(Math.max(0, Math.sin(2 * Math.PI * 3.5 * t)), .7), ff = f0 * (1 + .08 * Math.sin(2 * Math.PI * .7 * t)); ph += 2 * Math.PI * ff / sr; let s = 0; for (let h = 1; h <= 20; h++) { const fr = h * ff, w = Math.exp(-(((fr - 700) / 500) ** 2)) + .7 * Math.exp(-(((fr - 1800) / 800) ** 2)) + .2 * Math.exp(-(((fr - 3000) / 900) ** 2)); s += w / Math.sqrt(h) * Math.sin(h * ph + h) } return amp * env * s * .35 } }
+const lp = a => { let y = 0; return x => { y += a * (x - y); return y } };
+const q = () => rnd() * .002;
+function analyse(x, ctxf) { const an = new A.Analyzer(sr), per = Math.round(sr / N), agg = { bg: 0, multi: 0, lab: {}, last: null }; let k = 0; for (let i = 0; i + N <= x.length; i += N) { an.push(x.subarray(i, i + N), ctxf ? ctxf(i / sr) : {}); if (++k % per === 0) { const s = an.summary(); if (!s.ok) continue; agg.last = s; if (s.bgVoice.active) agg.bg++; if (s.multi.active) agg.multi++; for (const [n, v] of Object.entries(s.labels)) agg.lab[n] = Math.max(agg.lab[n] || 0, v) } } agg.an = an; return agg; }
+
+/* ---------- sound ---------- */
+let r = analyse(gen(20, q)); ok(r.bg === 0 && r.multi === 0 && !Object.values(r.lab).some(v => v > 0), "a quiet room produces no sound class and no voices");
+{ const v = voice(.3, 120); r = analyse(gen(30, t => v(t) + q()), () => ({ candTurn: true })); ok(r.bg === 0 && r.multi === 0, "the candidate's own speech is not background voices or several voices"); ok(r.last.noiseRef === "snr" && r.last.noiseLevel < 30, "noise is measured against the candidate's voice once it is known (level " + r.last.noiseLevel + ")"); }
+{ const v = voice(.04, 210); r = analyse(gen(30, t => v(t) + q())); ok(r.bg >= 15, "a quiet voice while the candidate is silent is flagged as background speech (" + r.bg + " of 30 s)"); }
+{ const c = voice(.3, 120), b = voice(.04, 210); r = analyse(gen(40, t => (t < 20 ? c(t) : 0) + (t >= 22 ? b(t) : 0) + q()), t => ({ candTurn: t < 20 })); ok(r.bg >= 8, "after the candidate has spoken, a much quieter other voice is still found (" + r.bg + " s)"); }
+{ const v = voice(.08, 170); r = analyse(gen(20, t => v(t) + q()), () => ({ ivSpeaking: true })); ok(r.bg === 0 && r.multi === 0, "the interviewer's voice coming out of the speakers is never mistaken for a background voice"); }
+{ const a = voice(.15, 120), b = voice(.15, 215); r = analyse(gen(40, t => ((t % 10) < 5 ? a(t) : b(t)) + q()), () => ({ candTurn: true })); ok(r.multi >= 10, "two clearly different pitches suggest more than one voice (" + r.multi + " s)"); ok(r.last.multi.conf <= .5 || !r.last.multi.active, "that estimate's confidence is capped"); }
+{ const a = voice(.15, 120); r = analyse(gen(40, t => a(t) + q()), () => ({ candTurn: true })); ok(r.multi === 0, "one expressive voice is not several voices"); }
+{ const f = lp(.02); r = analyse(gen(20, t => f(rnd()) * 8 * (.6 + .4 * Math.sin(2 * Math.PI * .3 * t)) * .12 + rnd() * .001)); ok(r.lab.traffic >= .5, "low rumbling with slow swells reads as traffic (" + (r.lab.traffic || 0).toFixed(2) + ")"); }
+{ const ch = t => .05 * (Math.sin(2 * Math.PI * 261.6 * t) + .6 * Math.sin(2 * Math.PI * 523.2 * t) + Math.sin(2 * Math.PI * 329.6 * t) + .5 * Math.sin(2 * Math.PI * 659.2 * t) + Math.sin(2 * Math.PI * 392 * t) + .3 * Math.sin(2 * Math.PI * 784 * t)); r = analyse(gen(40, t => q() + (t > 12 ? ch(t) : 0))); ok(r.lab.music >= .5 && r.bg === 0, "steady tonal sound that starts later is music, not speech (" + (r.lab.music || 0).toFixed(2) + ")"); }
+r = analyse(gen(10, t => ((t * 6) % 1) < .008 ? rnd() * .25 : rnd() * .001)); ok(r.lab.typing >= .55, "six short clicks a second read as typing (" + (r.lab.typing || 0).toFixed(2) + ")");
+{ const v = voice(.3, 120); r = analyse(gen(20, t => v(t) + q()), () => ({ candTurn: true })); ok(!r.lab.typing && !r.lab.construction, "syllables of speech are not clicks or hammering"); }
+{ const th = (t0) => t => t > t0 && t < t0 + .3 ? .35 * Math.sin(2 * Math.PI * 90 * t) * Math.exp(-(t - t0) * 18) : 0; const a = th(2), b = th(5); r = analyse(gen(8, t => a(t) + b(t) + q())); const kinds = r.an.trans.map(x => r.an.classifyTransient(x).kind); ok(r.an.trans.length === 2 && kinds.every(k => k === "door"), "two low thumps are two door-like sounds, each counted once: " + kinds.join(",")); }
+r = analyse(gen(6, t => Math.max(-1, Math.min(1, 2.5 * Math.sin(2 * Math.PI * 440 * t))))); ok(r.lab.interference >= .5, "a clipped, distorted signal is microphone interference");
+r = analyse(gen(10, t => .03 * Math.sin(2 * Math.PI * 50 * t) + .015 * Math.sin(2 * Math.PI * 100 * t) + rnd() * .0005)); ok(r.lab.interference >= .5, "a constant 50 Hz hum is interference");
+{ const f = lp(.05); r = analyse(gen(40, () => f(rnd()) * .12 + rnd() * .0005)); ok(r.lab.steady >= .4, "a constant low hum with no variation is steady fan-type noise (" + (r.lab.steady || 0).toFixed(2) + ")"); }
+ok(A.mapMl([{ categoryName: "Television", score: .8 }, { categoryName: "Speech", score: .3 }, { categoryName: "Jackhammer", score: .6 }, { categoryName: "Unknown thing", score: .9 }]).tv_radio === .8, "trained-classifier category names map onto our classes, unknown names are ignored");
+ok(A.resample(new Float32Array(4800).fill(.5), 48000, 16000).length === 1600, "resampling to 16 kHz keeps the right length");
+
+/* ---------- events ---------- */
+const cam = o => Object.assign({ ok: true, visible: true, faces: 1, lum: 120, lumStd: 30, away: false, offCenter: false, motion: 0, bgMotion: 0, pos: { cx: .5, cy: .5, s: .4 } }, o);
+const aud = o => Object.assign({ ok: true, noiseLevel: 20, noiseRef: "snr", labels: {}, bgVoice: { active: false, conf: 0 }, multi: { active: false, conf: 0 }, transients: [] }, o);
+function run(sec, f) { const log = []; const e = new C.Engine({ onEvent: (ev, ph) => log.push([ev.kind, ph]) }); for (let t = 0; t < sec; t++) { const o = f(t) || {}; e.feed({ t, cam: o.cam === undefined ? cam() : o.cam, aud: o.aud === undefined ? aud() : o.aud }) } e.closeAll(sec); return { e, log }; }
+let x = run(120, () => ({})); ok(x.e.events.length === 0, "one candidate alone in a quiet room produces no events");
+x = run(100, t => ({ cam: cam({ visible: !(t >= 20 && t < 50) }) })); let ev = x.e.events.filter(v => v.kind === "candidate_absent"); ok(ev.length === 1 && ev[0].start === 20 && ev[0].end >= 49 && ev[0].end <= 51, "30 s away from the camera is ONE event with a start and an end: " + ev.map(v => v.start + "-" + v.end));
+ok(ev[0].severity === "major", "an absence beyond 20 s becomes significant, with a description and a confidence: " + ev[0].desc);
+x = run(60, t => ({ cam: cam({ visible: !(t >= 20 && t < 23) }) })); ok(x.e.events.length === 0, "a 3 s glance out of frame is not an event");
+x = run(90, t => ({ cam: cam({ visible: !((t >= 20 && t < 30) || (t >= 33 && t < 45)) }) })); ev = x.e.events.filter(v => v.kind === "candidate_absent"); ok(ev.length === 1, "leaving, a 3 s return and leaving again is one occurrence, not two");
+x = run(100, t => ({ cam: cam({ faces: t >= 40 && t < 70 ? 2 : 1 }) })); ok(x.e.events.filter(v => v.kind === "person_entered").length === 1 && x.e.events.filter(v => v.kind === "person_left").length === 1, "someone entering and then leaving gives one entered and one left event");
+ev = x.e.events.find(v => v.kind === "multiple_faces"); ok(ev && ev.severity === "info" && /says nothing/.test(ev.desc), "another person is recorded as information, never as a problem");
+x = run(60, t => ({ cam: cam({ faces: t >= 30 && t < 32 ? 2 : 1 }) })); ok(x.e.events.length === 0, "a two-second false second face is ignored");
+x = run(900, t => ({ cam: cam({ faces: [60, 120, 180].some(s => t >= s && t < s + 20) ? 2 : 1 }) })); ok(x.e.events.some(v => v.kind === "repeated_interruptions"), "three entries within ten minutes become one repeated-interruptions event");
+x = run(80, t => ({ cam: cam({ lum: 20, lumStd: 2, visible: false, faces: 0 }) })); ok(x.e.events.some(v => v.kind === "camera_obstructed") && !x.e.events.some(v => v.kind === "candidate_absent"), "a black uniform picture is a blocked camera, not an absent candidate");
+x = run(80, t => ({ cam: cam({ lum: 30, lumStd: 15 }) })); ok(x.e.events.some(v => v.kind === "poor_lighting"), "a dark picture is poor lighting");
+x = run(80, t => ({ cam: cam({ lost: true }) })); ok(x.e.events.some(v => v.kind === "camera_lost" && v.severity === "major"), "a camera that stops is a significant camera-disconnected event");
+x = run(80, t => ({ cam: null })); ok(x.e.events.length === 0, "with no camera reading nothing about visibility is claimed");
+x = run(80, t => ({ aud: { ok: true, lost: true } })); ok(x.e.events.some(v => v.kind === "mic_lost"), "a microphone that stops is reported");
+x = run(100, t => ({ cam: cam({ away: t >= 30 && t < 60 }) })); ev = x.e.events.filter(v => v.kind === "looking_away"); ok(ev.length === 1 && ev[0].severity === "minor" && /ordinary causes/.test(ev[0].desc), "30 s with the head turned away is one minor event, described without suspicion: start " + (ev[0] && ev[0].start));
+x = run(100, t => ({ cam: cam({ away: t % 4 === 0 }) })); ok(!x.e.events.some(v => v.kind === "looking_away"), "ordinary glances away are not a sustained pattern");
+x = run(100, t => ({ cam: cam({ pos: t >= 40 ? { cx: .7, cy: .55, s: .5 } : { cx: .5, cy: .5, s: .4 } }) })); ok(x.e.events.filter(v => v.kind === "posture_change").length === 1, "a lasting change of position is one posture event");
+x = run(100, t => ({ aud: aud({ noiseLevel: t >= 30 && t < 60 ? 85 : 20 }) })); ev = x.e.events.filter(v => v.kind === "loud_background_noise"); ok(ev.length === 1 && ev[0].severity === "major", "loud background noise is one significant event with a start and an end");
+x = run(100, t => ({ aud: aud({ noiseLevel: t % 6 < 2 ? 90 : 20 }) })); ok(x.e.events.filter(v => v.kind === "loud_background_noise").length === 0, "short bursts of noise do not open an event");
+x = run(100, t => ({ aud: aud({ bgVoice: { active: t >= 20 && t < 50, conf: .7 } }) })); ok(x.e.events.filter(v => v.kind === "background_voices").length === 1, "a continuous background conversation is one event");
+x = run(100, t => ({ cam: cam({ faces: t >= 20 && t < 60 ? 2 : 1 }), aud: aud({ bgVoice: { active: t >= 25 && t < 55, conf: .7 } }) })); ev = x.e.events.find(v => v.kind === "people_and_voices"); ok(ev && ev.source === "combined", "another person plus voices is one combined event");
+x = run(60, t => ({ aud: aud({ transients: t === 20 ? [{ kind: "door", conf: .45 }] : t === 22 ? [{ kind: "door", conf: .45 }] : [] }) })); ok(x.e.events.filter(v => v.kind === "door").length === 1, "two door sounds two seconds apart are one event (cooldown)");
+x = run(60, t => ({ aud: aud({ labels: { music: .7 } }) })); ok(x.e.events.filter(v => v.kind === "music").length === 1 && x.e.events[0].end >= 59, "music that plays all along is one long event, not one per second");
+const allOk = x.e.events.every(v => C.KINDS[v.kind] && ["visual", "audio", "combined"].includes(v.source) && ["info", "minor", "major"].includes(v.severity) && v.confidence >= 0 && v.confidence <= 1 && typeof v.start === "number" && v.desc); ok(allOk, "every event carries type, time, confidence, severity, source and a description");
+{ const x2 = run(120, t => ({ cam: cam({ faces: t >= 20 && t < 100 ? 2 : 1, visible: !(t >= 40 && t < 70) }), aud: aud({ noiseLevel: t % 40 < 25 ? 80 : 20, bgVoice: { active: t % 30 < 20, conf: .7 } }) })); ok(x2.e.events.length < 20, "a busy two-minute scenario gives a handful of events, not one per second: " + x2.e.events.length); }
+
+/* ---------- telling the interviewer ---------- */
+function notes(sec, f) { const g = new C.NoteGate(), out = [], e = new C.Engine({ onEvent: (ev, ph) => { for (const n of g.onEvent(ev, ph, ev.start + (ph === "instant" ? 0 : 0))) out.push([e.t, n]) } }); for (let t = 0; t < sec; t++) { const o = f(t) || {}; e.feed({ t, cam: o.cam === undefined ? cam() : o.cam, aud: o.aud === undefined ? aud() : o.aud }); for (const n of g.tick(e, t)) out.push([t, n]) } return out; }
+let n = notes(100, t => ({ cam: cam({ faces: t >= 30 && t < 60 ? 2 : 1 }) })); ok(n.length === 0, "another person walking into view tells the interviewer nothing");
+n = notes(100, t => ({ cam: cam({ away: t >= 30 && t < 70 }) })); ok(n.length === 0, "looking away tells the interviewer nothing");
+n = notes(100, t => ({ aud: aud({ transients: t === 30 ? [{ kind: "door", conf: .5 }] : [] }) })); ok(n.length === 0, "a door closing tells the interviewer nothing");
+n = notes(100, t => ({ aud: aud({ noiseLevel: t >= 30 ? 90 : 20 }) })); ok(n.length >= 1 && /move somewhere quieter/.test(n[0][1]), "loud noise gives the interviewer the polite hearing-difficulty wording");
+ok(n.every(m => m[1].startsWith(C.HEAD) && !/cheat|suspicious|dishonest/i.test(m[1])), "notes are labelled private and never accuse");
+ok(n.length <= 2, "a continuing problem is told once, not every second (" + n.length + " notes)");
+n = notes(100, t => ({ cam: cam({ visible: !(t >= 20 && t < 70) }) })); ok(n.length >= 1 && n.length <= 3 && /check their camera|check your camera/.test(n[0][1]), "an absence is told once, once it is significant, with no accusation");
+n = notes(100, t => ({ cam: cam({ visible: !(t >= 20 && t < 28) }) })); ok(n.length === 0, "a short absence is not passed on");
+n = notes(100, t => ({ cam: cam({ faces: t >= 20 && t < 70 ? 2 : 1 }), aud: aud({ bgVoice: { active: t >= 22 && t < 68, conf: .7 } }) })); ok(n.length >= 1 && n.every(m => /not a violation|not the candidate/.test(m[1]) || m[1].length > 0), "another person plus voices reaches the interviewer, reminding it that this is not a violation");

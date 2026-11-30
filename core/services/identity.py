@@ -23,8 +23,8 @@ ENTITY_TYPES = (OWN_STARTUP, HACKATHON_PROJECT, ESTABLISHED_COMPANY, UNRELATED_S
 VERIFIED, UNVERIFIED = "verified", "unverified"
 SAME, DIFFERENT, UNKNOWN = "same", "different", "unknown"
 
-ROLES = ("founder", "co_founder", "project_creator", "team_leader", "developer", "contributor", "employee", "unknown")
-ROLE_LABEL = {"founder": "Founder", "co_founder": "Co-founder", "project_creator": "Project creator", "team_leader": "Hackathon team leader",
+ROLES = ("founder", "co_founder", "project_creator", "developer", "contributor", "employee", "unknown")
+ROLE_LABEL = {"founder": "Founder", "co_founder": "Co-founder", "project_creator": "Project creator",
               "developer": "Developer", "contributor": "Contributor", "employee": "Employee", "unknown": "Unclear role"}
 
 # Kinds of interview where the candidate presents their OWN project or business. Everything else (jobs, programmes) is about an organisation they are applying to.
@@ -147,7 +147,7 @@ def build_profile(name="", kind="", details=None, documents=None, job_descriptio
     if explicit and explicit not in own_domains and not any(explicit == s or explicit.endswith("." + s) for s in SHARED_HOSTS): own_domains.insert(0, explicit)
     desc = _detail(details, "description", "what it does", "product", "problem", "idea", "pitch", "summary", "about") or ""
     docs_desc = " ".join(t[:600] for t in documents.values() if _norm(t))[:1500]
-    founders = _people(_detail(details, "founder", "team members", "creator", "cofounder", "co-founder"))
+    founders = _people(_detail(details, "founder", "founders", "creator", "cofounder", "co-founder"))
     # Is the candidate presenting something of their own, or applying to an organisation that already exists?
     claims = _norm(candidate_claims).lower()
     owner = kind in OWNER_KINDS or bool(re.search(r"\b(my|our) (own )?(startup|project|company|product|app|business|idea)\b|\bi (founded|built|created|started)\b", claims + " " + _norm(blob[:600]).lower()))
@@ -261,7 +261,7 @@ def entity_class(p, match):
 
 # ---------- ownership and role claims ----------
 _ROLE_RX = [("co_founder", r"\bco[- ]?found(er|ed|ing)\b"), ("founder", r"\b(i am|i'm|i was|as) (the |a |an )?(sole |solo |single )?(founder|ceo|owner)\b|\bi (founded|started|created) (the |this |my |our )?(startup|company|business|project|product)|\bi am the founder\b|\bfounder of\b"),
-             ("team_leader", r"\b(team )?(lead|leader|captain)\b|\bi led\b"), ("employee", r"\bi (work|worked) (at|for)\b|\bemployee\b|\bintern(ed)? at\b"),
+             ("employee", r"\bi (work|worked) (at|for)\b|\bemployee\b|\bintern(ed)? at\b"),
              ("project_creator", r"\bi (built|created|designed|made|developed) (it|this|the)\b|\bsole (builder|creator|developer)\b|\bi (built|made) everything\b|\bbuilt everything myself\b"),
              ("developer", r"\bi (developed|coded|programmed|engineered|implemented)\b|\bdeveloper\b|\bengineer\b"), ("contributor", r"\bcontribut(or|ed|ion)\b|\bi helped\b|\bi worked on\b")]
 
@@ -291,10 +291,10 @@ def ownership_challengeable(p, claimed_role, match, source_founders=None, candid
 def clarification_question(p, claim_text="", claimed_role=None):
     """What a fair interviewer asks when the identity or the role is unclear. Never an accusation."""
     role = claimed_role or role_claim(claim_text); name = p.get("name") or "your project"
-    if p.get("status") != VERIFIED and role in ("founder", "co_founder", "project_creator", "team_leader"):
+    if p.get("status") != VERIFIED and role in ("founder", "co_founder", "project_creator"):
         return f"Tell me about {name}: where can I see it (a website, repository or submission link), and what exactly was your role in it?"
     if role in ("founder", "co_founder"): return f"How did {name} start, and who else was involved from the beginning?"
-    if role in ("project_creator", "developer", "contributor"): return f"Which parts of {name} did you personally build, and which did teammates or other tools provide?"
+    if role in ("project_creator", "developer", "contributor"): return f"Which parts of {name} did you personally build, and which did other people or tools provide?"
     return f"Which project or company do you mean by {name}, and what was your part in it?"
 
 
@@ -307,4 +307,4 @@ def probe_block(p):
     if not p or not p.get("candidate_owns"): return ""
     return ("AREAS TO PROBE FOR THIS CANDIDATE'S OWN PROJECT (ask from what they actually said, one at a time): " + "; ".join(FOUNDER_AREAS) + ". "
             "If they give a number, ask how they calculated it and what it assumes. If they say they built something, ask them to explain how it works. If they say they are the founder, find out which project they mean and their exact role "
-            "(founder, co-founder, creator, team leader, developer, contributor). Challenge professionally, but never invent a fact, never use another company's facts as theirs, and never accuse: unsupported means ask.")
+            "(founder, co-founder, creator, developer, contributor). Challenge professionally, but never invent a fact, never use another company's facts as theirs, and never accuse: unsupported means ask.")

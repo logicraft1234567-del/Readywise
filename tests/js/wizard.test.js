@@ -3,12 +3,12 @@ const vm = require("vm"), fs = require("fs"); const win = {};
 vm.runInNewContext(fs.readFileSync(__dirname + "/../../core/static/js/wizard.js", "utf8"), { window: win, document: {}, matchMedia: () => ({ matches: false }), setTimeout, console });
 const { rwMergePlan, rwSegment } = win; const ok = (c, m) => { if (!c) { console.error("FAIL:", m); process.exitCode = 1 } else console.log("ok  :", m) };
 const mk = () => [{ id: "intro" }, { id: "kind" }, { id: "company", name: "k__company", adapt: true, req: true, q: "Company?" }, { id: "position", name: "k__position", adapt: true, req: true, q: "Role?" },
-  { id: "stage", name: "k__stage", adapt: true, q: "Stage?" }, { id: "team", name: "k__team", adapt: true, q: "Team?" }, { id: "why", name: "k__why", adapt: true, req: true, q: "Why?" }, { id: "known" }, { id: "date" }];
+  { id: "stage", name: "k__stage", adapt: true, q: "Stage?" }, { id: "goal", name: "k__goal", adapt: true, q: "Goal?" }, { id: "why", name: "k__why", adapt: true, req: true, q: "Why?" }, { id: "known" }, { id: "date" }];
 const ids = s => s.map(x => x.id).join(",");
 ok(JSON.stringify(rwSegment(mk())) === '{"from":2,"to":7}', "the interview-specific questions are found as one block");
 let A = { kind: "k", k__company: "Acme", k__position: "Backend engineer" }, s = mk();
-let r = rwMergePlan(s, 3, { order: ["why", "team"] }, A);
-ok(ids(r) === "intro,kind,company,position,why,team,known,date", "an unneeded question is skipped, the rest reordered: " + ids(r));
+let r = rwMergePlan(s, 3, { order: ["why", "goal"] }, A);
+ok(ids(r) === "intro,kind,company,position,why,goal,known,date", "an unneeded question is skipped, the rest reordered: " + ids(r));
 r = rwMergePlan(s, 3, { order: [] }, A); ok(ids(r) === "intro,kind,company,position,why,known,date", "required questions survive even if the guide leaves them out: " + ids(r));
 r = rwMergePlan(mk(), 3, { order: ["stage", "why"], rewrite: { stage: "Which funding stage is Acme at?" }, ask: [{ key: "x1", q: "You said career change. What drove it?", short: "Career change", type: "textarea", ph: "e.g. moved from finance" }], say: "Interesting move." }, A);
 ok(ids(r) === "intro,kind,company,position,x1,stage,why,known,date", "a follow-up is inserted right after the current question: " + ids(r));

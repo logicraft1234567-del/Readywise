@@ -47,19 +47,19 @@ def readiness(ws):
 
 SEED = [
  ("Tom","Chief Executive Officer","Strategic, direct, composed and demanding.","Formal","Leadership, strategy, business","Leadership and decision-making. Long-term thinking. Business understanding. Motivation and ambition. Handling difficult situations.","Assess leadership potential","advanced","img/i06.png","m",0.85,0.95,"strategic,company"),
- ("Mask","Department Manager","Analytical, practical, detail-oriented and challenging.","Direct","Role-specific delivery, problem solving","Role-specific knowledge. Problem-solving. Practical experience. Working under pressure. Team collaboration.","Test practical depth","advanced","img/i07.png","m",1.0,1.0,"technical,behavioural"),
- ("Sarah","HR Director","Warm, observant, professional and probing.","Warm","People, communication, culture","Communication. Behavioural questions (STAR). Conflict resolution. Work ethic. Cultural and role expectations.","Assess teamwork and communication","standard","img/i08.png","f",1.05,1.0,"communication,behavioural"),
+ ("Mask","Department Manager","Analytical, practical, detail-oriented and challenging.","Direct","Role-specific delivery, problem solving","Role-specific knowledge. Problem-solving. Practical experience. Working under pressure. Collaboration.","Test practical depth","advanced","img/i07.png","m",1.0,1.0,"technical,behavioural"),
+ ("Sarah","HR Director","Warm, observant, professional and probing.","Warm","People, communication, culture","Communication. Behavioural questions (STAR). Conflict resolution. Work ethic. Cultural and role expectations.","Assess communication and collaboration","standard","img/i08.png","f",1.05,1.0,"communication,behavioural"),
  ("Alex","Technical Lead","Highly technical, curious and precise.","Precise","Programming, architecture, debugging","Programming. System design. Technical reasoning. Architecture. Debugging.","Probe technical reasoning","advanced","img/i09.png","m",0.95,1.05,"technical,system_design"),
  ("David","Senior Engineer","Calm, curious, thorough.","Conversational","Engineering practice","Code quality. Trade-offs. Testing. Past project details.","Verify hands-on experience","standard","img/i10.png","m",0.9,1.0,"technical,system_design"),
  ("Michael","Visa Officer","Formal, brisk, consistent, fair.","Direct","Consular interviews, document checks","Purpose of travel. Funding. Ties to home country. Consistency of answers. Short closed questions.","Practise concise, honest answers","standard","img/i11.png","m",0.8,1.0,"communication,behavioural"),
  ("Elena","Scholarship and Fellowship Panelist","Thoughtful, fair, values purpose.","Warm","Academic merit, leadership, impact","Academic goals. Leadership. Community impact. Why this programme. Research significance.","Understand motivation and impact","standard","img/i12.png","f",1.0,0.95,"strategic,communication"),
  ("Peter","Finance Director","Numbers-driven, skeptical, concise.","Direct","Finance, planning, risk","Financial reasoning. Business cases. Unit economics. Risk and ROI.","Check commercial judgement","advanced","img/i13.png","m",0.9,1.05,"strategic,company"),
  ("Nia","University Admissions Officer","Friendly, curious, attentive.","Warm","Admissions, academic fit","Academic background. Fit with the course. Personal growth. Plans after graduation.","Assess academic fit","standard","img/i19.png","f",1.1,1.0,"communication,strategic"),
- ("Victoria","Venture Partner","Sharp, sceptical, fast, fair.","Direct","Venture investing, markets, traction","Problem and market. Traction and metrics. Business model. Competition. Use of funds. Team.","Stress-test the pitch like an investor","advanced","img/i01.png","f",1.0,1.05,"strategic,company"),
+ ("Victoria","Venture Partner","Sharp, sceptical, fast, fair.","Direct","Venture investing, markets, traction","Problem and market. Traction and metrics. Business model. Competition. Use of funds. The founders.","Stress-test the pitch like an investor","advanced","img/i01.png","f",1.0,1.05,"strategic,company"),
 ]
 BANKS = {
  "Tom": ("Why this organisation, and why now?\nWhere do you want to be in five years and what is your plan?\nTell me about a decision you made with incomplete information.\nHow would you handle a top priority failing under pressure?\nWhy should we choose you over an equally qualified candidate?", "Clear strategic thinking. Evidence of ownership. Honest ambition. Stays calm under pushback. Concise."),
- "Mask": ("Walk me through a project you delivered end to end.\nHow did you debug the hardest problem you faced?\nHow do you prioritise when everything is urgent?\nTell me about disagreeing with a teammate on approach.", "Concrete detail. Real personal contribution, not team credit. Sound problem-solving steps. Learns from mistakes."),
+ "Mask": ("Walk me through a project you delivered end to end.\nHow did you debug the hardest problem you faced?\nHow do you prioritise when everything is urgent?\nTell me about disagreeing with a colleague on approach.", "Concrete detail. Real personal contribution, not shared credit. Sound problem-solving steps. Learns from mistakes."),
  "Sarah": ("Tell me about a conflict and how you resolved it.\nGive an example of when you missed a deadline.\nHow do you take feedback?\nDescribe working with someone very different from you.", "STAR structure. Self-awareness. Ownership without blame. Clear communication."),
  "Alex": ("Design a service for thousands of concurrent users.\nWhat happens when your cache goes stale?\nHow would you debug intermittent production failures?\nExplain a trade-off you made between speed and correctness.", "States trade-offs. Reasons from first principles. Checks edge cases. Says assumptions out loud."),
  "David": ("Walk me through code you are proud of and what you would change.\nHow do you test it?\nWhat would you do about a flaky test?\nHow do you review other people's code?", "Practical detail. Real testing habits. Honest about weaknesses."),
@@ -71,8 +71,34 @@ BANKS = {
 }
 VOICES = ["troy", "austin", "daniel", "hannah", "diana", "autumn"]  # Groq Orpheus voices: three male, three female
 SEED_VOICE = {"Tom": "troy", "Mask": "austin", "Sarah": "hannah", "Alex": "daniel", "David": "austin", "Michael": "troy", "Elena": "diana", "Peter": "daniel", "Nia": "autumn", "Victoria": "diana"}
+def _dedupe_seed():
+    """Merge duplicate built-in interviewers (same name, owner=None) into the oldest one.
+    Duplicates appear when two server workers seed at the same moment. Panels and session
+    speakers that pointed at a duplicate are moved to the kept row, so nothing is lost."""
+    from django.db.models import Min, Count
+    dups = Interviewer.objects.filter(owner=None).values("name").annotate(n=Count("id"), keep=Min("id")).filter(n__gt=1)
+    for d in dups:
+        keep = Interviewer.objects.get(pk=d["keep"])
+        for extra in Interviewer.objects.filter(owner=None, name=d["name"]).exclude(pk=keep.pk):
+            for ws in Workspace.objects.filter(panel=extra):
+                ws.panel.add(keep); ws.panel.remove(extra)
+            Turn.objects.filter(speaker=extra).update(speaker=keep)
+            for se in [x for x in Session.objects.exclude(panel_ids=[]) if extra.pk in (x.panel_ids or [])]:  # sessions remember their panel by id
+                se.panel_ids = list(dict.fromkeys(keep.pk if i == extra.pk else i for i in se.panel_ids)); se.save(update_fields=["panel_ids"])
+            extra.delete()
+
 def ensure_seed():
+    from django.db import connection, transaction
     q = Interviewer.objects.filter(owner=None)
     if q.count() == len(SEED) and q.filter(name="Michael", position="Visa Officer").exclude(rubric="").exists() and q.filter(name="Tom", voice_name="troy").exists(): return
-    for r in SEED:
-        Interviewer.objects.update_or_create(owner=None, name=r[0], defaults=dict(position=r[1], personality=r[2], style=r[3], expertise=r[4], responsibilities=r[5], objectives=r[6], difficulty=r[7], image=r[8], gender=r[9], pitch=r[10], rate=r[11], focus=r[12], voice_name=SEED_VOICE.get(r[0], "troy"), question_bank=BANKS[r[0]][0], rubric=BANKS[r[0]][1]))
+    with transaction.atomic():
+        if connection.vendor == "postgresql":  # one worker seeds at a time; the others wait, then find it already done
+            with connection.cursor() as cur: cur.execute("SELECT pg_advisory_xact_lock(74210001)")
+        _dedupe_seed()
+        for r in SEED:
+            defaults = dict(position=r[1], personality=r[2], style=r[3], expertise=r[4], responsibilities=r[5], objectives=r[6], difficulty=r[7], image=r[8], gender=r[9], pitch=r[10], rate=r[11], focus=r[12], voice_name=SEED_VOICE.get(r[0], "troy"), question_bank=BANKS[r[0]][0], rubric=BANKS[r[0]][1])
+            row = Interviewer.objects.filter(owner=None, name=r[0]).order_by("id").first()  # never .get(): it raises if a duplicate ever exists
+            if row is None: Interviewer.objects.create(owner=None, name=r[0], **defaults)
+            else:
+                for k, v in defaults.items(): setattr(row, k, v)
+                row.save()

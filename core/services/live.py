@@ -4,7 +4,7 @@
 The audio itself travels browser <-> Google. Transcripts come back through room_live_turns and are saved as ordinary Turn rows."""
 import datetime, hashlib, itertools
 from django.conf import settings
-from . import agents
+from . import agents, environment
 from . import transcript as tsq
 
 _turn = itertools.count()   # hands each new interview the next key, so several live interviews at once spread over all the keys
@@ -47,13 +47,13 @@ def plan_block(sess, iv, panel):
 
 def begin_rule(iv, panel, first):
     name = (' by first name (' + first + ')') if first else ''
-    if len(panel) == 1: return f"- The first message you receive tells you to begin. Greet the candidate{name}, say who you are and your role in one short sentence, and ask your first question. Do not describe what you will do."
-    if iv.id == panel[0].id: return (f"- The first message you receive tells you to begin, and you open the interview as the lead. Greet the candidate{name}, say who you are and your role in one short sentence, introduce each colleague by name and role in one short sentence each (they will speak soon), "
+    if len(panel) == 1: return f"- The first message you receive tells you to begin. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation){" and ask how they would like to be addressed" if not first else ""}, and ask your first question. Do not describe what you will do."
+    if iv.id == panel[0].id: return (f"- The first message you receive tells you to begin, and you open the interview as the lead. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation), introduce each colleague by first name and job title only in one short sentence each (they will speak soon), "
                                      "then ask your first question from your areas. Do not describe what you will do.")
-    return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say who you are and your role in ONE short sentence, then react to the candidate's last answer and ask your first question."
+    return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say only your first name and your job title in ONE short sentence (never the company or organisation), then react to the candidate's last answer and ask your first question."
 
 def instruction(sess, iv=None):
-    ws = sess.workspace; panel = panel_of(sess); iv = iv or panel[0]; solo = len(panel) == 1; p = agents.profile_of(ws.user); lang = agents.session_language(sess); first = (p.full_name or "").split(" ")[0]
+    ws = sess.workspace; panel = panel_of(sess); iv = iv or panel[0]; solo = len(panel) == 1; p = agents.profile_of(ws.user); lang = agents.session_language(sess); first = agents.first_name_of(ws.user, p)
     if not sess.agenda: agents.build_agenda(sess, panel)   # the whole panel shares one plan; each interviewer owns some areas
     style = {"friendly": "warm and encouraging, gives the candidate room", "strict": "formal, exacting and brisk", "balanced": "professional and even-handed"}.get(p.style, "professional")
     return f"""You are {iv.name}, {iv.position}, running a REAL live voice interview. You are speaking out loud with the candidate over a video call.
@@ -66,6 +66,9 @@ INTERVIEW BRIEF: {agents._brief(ws, 1400)}
 {agents.past_context(sess, 14)}INTERVIEW TYPE GUIDE: {agents.kinds.profile(ws.kind)['guide']}
 DIFFICULTY (set by the system): {ws.difficulty}. The candidate prefers a {style} interviewer. Never be abusive or humiliating. Conduct the whole interview in {lang}. The candidate speaks {lang} for the whole interview: understand and transcribe their speech as {lang} only, and if a sound is unclear ask them to repeat it rather than guessing words in another language.
 {agents.CONDUCT}
+{agents.INTRO_RULE}
+{agents.name_rule(first)}
+{environment.RULES}
 HOW TO SPEAK ON THE CALL:
 - You hear the candidate's real voice directly. Respond to what they actually said, with something concrete from it (a claim, number, tool, decision or gap). If you could not make out the words, say so briefly and ask them to repeat; never guess.
 - Speak like a person: one to three short sentences per turn, then stop and listen. Ask exactly ONE question at a time. No lists, no headings, no stage directions, no reading out plans or scores.

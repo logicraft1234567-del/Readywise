@@ -1,0 +1,142 @@
+/* ReadyWise polish layer.
+   Loaded after app.css and brand.css. It adds light, depth and motion on top of the existing tokens (--b1, --ink, --surface ...) and never changes layout.
+   Signature: the hero is lit by a slow aurora and a dot-matrix field that wakes up under the cursor. Everything else answers the person's own actions.
+   Every effect is switched off by prefers-reduced-motion, and none of it runs inside the interview room. */
+:root{
+  --cyan:#22D3EE;--cyan-soft:rgba(34,211,238,.16);--glow:rgba(43,68,232,.30);
+  --ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.56,.64,1);
+}
+[data-theme=dark]{--glow:rgba(142,157,255,.30);--cyan-soft:rgba(34,211,238,.12)}
+
+/* ---- page-to-page transitions (browsers without support simply navigate) ---- */
+@view-transition{navigation:auto}
+::view-transition-old(root){animation:vt-out .28s var(--ease) both}
+::view-transition-new(root){animation:vt-in .42s var(--ease) both}
+@keyframes vt-out{to{opacity:0;transform:translateY(-6px)}}
+@keyframes vt-in{from{opacity:0;transform:translateY(10px)}}
+
+/* ---- scroll progress ---- */
+#rw-progress{position:fixed;left:0;top:0;height:3px;width:100%;z-index:200;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,var(--b1),var(--cyan));pointer-events:none;box-shadow:0 0 12px var(--glow)}
+
+/* ---- navigation: glass that tightens once the page moves ---- */
+.nav{transition:height .3s var(--ease),box-shadow .3s,background .3s}
+.nav.scrolled{height:56px;box-shadow:0 10px 30px -18px rgba(22,32,58,.35)}
+.nav a.lk{position:relative}
+.nav a.lk::after{content:"";position:absolute;left:.75rem;right:.75rem;bottom:.18rem;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--b1),var(--cyan));transform:scaleX(0);transform-origin:left;transition:transform .35s var(--ease)}
+.nav a.lk:hover::after{transform:scaleX(1)}
+.logo img{transition:transform .6s var(--spring)}.logo:hover img{transform:rotate(-8deg) scale(1.08)}
+
+/* ---- hero stage: aurora + dot-matrix field ---- */
+.lp-hero{position:relative;isolation:isolate}
+.aurora{position:absolute;inset:-12% -8% -6%;z-index:-1;overflow:hidden;pointer-events:none;-webkit-mask:linear-gradient(#000 70%,transparent);mask:linear-gradient(#000 70%,transparent)}
+.aurora i{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;will-change:transform}
+.aurora i:nth-child(1){width:46vw;height:46vw;max-width:640px;max-height:640px;left:-6%;top:-10%;background:radial-gradient(circle at 35% 35%,var(--b1),transparent 66%);animation:au1 22s ease-in-out infinite alternate}
+.aurora i:nth-child(2){width:38vw;height:38vw;max-width:520px;max-height:520px;right:2%;top:2%;background:radial-gradient(circle,var(--cyan),transparent 64%);opacity:.38;animation:au2 26s ease-in-out infinite alternate}
+.aurora i:nth-child(3){width:30vw;height:30vw;max-width:420px;max-height:420px;left:38%;bottom:-8%;background:radial-gradient(circle,#7C5CFF,transparent 66%);opacity:.26;animation:au3 30s ease-in-out infinite alternate}
+@keyframes au1{to{transform:translate(18vw,8vh) scale(1.18)}}
+@keyframes au2{to{transform:translate(-14vw,10vh) scale(.88)}}
+@keyframes au3{to{transform:translate(-18vw,-6vh) scale(1.25)}}
+.dotfield{position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(circle,var(--ink) 1px,transparent 1.3px);background-size:26px 26px;opacity:.10;-webkit-mask:radial-gradient(240px circle at var(--mx,50%) var(--my,30%),#000,transparent 72%),linear-gradient(#000,transparent 82%);-webkit-mask-composite:source-in;mask:radial-gradient(240px circle at var(--mx,50%) var(--my,30%),#000,transparent 72%),linear-gradient(#000,transparent 82%);mask-composite:intersect;transition:opacity .4s}
+.lp-hero:hover .dotfield{opacity:.34}
+[data-theme=dark] .aurora i{opacity:.4}
+[data-theme=dark] .dotfield{background-image:radial-gradient(circle,#fff 1px,transparent 1.3px)}
+
+/* the hero demo window floats and lights up */
+.hero-frame{animation:float 9s ease-in-out infinite;transform-style:preserve-3d;box-shadow:0 40px 80px -30px var(--glow),0 2px 8px rgba(22,32,58,.08)}
+@keyframes float{50%{transform:translateY(-10px)}}
+.pf-tile.live,.pf-tile.on{box-shadow:0 0 0 2px var(--cyan),0 10px 30px -10px var(--cyan)}
+
+/* ---- spotlight: a soft light follows the cursor across cards ---- */
+.rw-spot{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;opacity:0;transition:opacity .35s;background:radial-gradient(420px circle at var(--sx,50%) var(--sy,50%),var(--glow),transparent 62%);mix-blend-mode:normal}
+.has-spot.rel{position:relative}
+.has-spot:hover>.rw-spot{opacity:.38}
+[data-theme=dark] .has-spot:hover>.rw-spot{opacity:.5}
+.glass.has-spot{transition:transform .35s var(--ease),box-shadow .35s,border-color .35s}
+.glass.has-spot:hover{border-color:color-mix(in srgb,var(--b1) 38%,var(--line));box-shadow:var(--lift)}
+
+/* ---- tilt ---- */
+[data-tilt]{transform-style:preserve-3d;transition:transform .5s var(--ease),box-shadow .35s;will-change:transform}
+[data-tilt].tilting{transition:transform .08s linear,box-shadow .35s}
+.rw-glare{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;opacity:0;transition:opacity .3s;background:radial-gradient(260px circle at var(--gx,50%) var(--gy,50%),rgba(255,255,255,.34),transparent 60%);mix-blend-mode:soft-light}
+.tilting>.rw-glare{opacity:1}
+
+/* ---- scroll reveals: three kinds, staggered by --d ---- */
+.m-pre{opacity:0;transform:translateY(18px) scale(.985);transition:opacity .8s var(--ease) var(--d,0s),transform .8s var(--ease) var(--d,0s)}
+.m-pre.m-wipe{transform:none;clip-path:inset(0 0 100% 0 round 14px);transition:clip-path 1s var(--ease) var(--d,0s),opacity .6s var(--d,0s)}
+.m-pre.m-left{transform:translateX(-26px)}
+.m-in{opacity:1;transform:none;clip-path:inset(0 0 0 0 round 14px)}
+.lp-step .n{transition:transform .5s var(--spring),background .3s,color .3s}.lp-step:hover .n{transform:scale(1.14) rotate(-6deg)}
+.lp-panel figure{overflow:hidden}.lp-panel figure img{transition:transform .9s var(--ease),filter .5s}.lp-panel figure:hover img{transform:scale(1.05);filter:saturate(1.1)}
+
+/* ---- types marquee ---- */
+.lp-types ul.marquee{display:flex;flex-wrap:nowrap;gap:0;width:max-content;animation:marq 38s linear infinite}
+.lp-types:hover ul.marquee{animation-play-state:paused}
+.lp-types .wrap.mq{overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);max-width:none}
+.lp-types ul.marquee li{white-space:nowrap;padding:.15rem 1.4rem;position:relative}
+.lp-types ul.marquee li::after{content:"";position:absolute;right:-.1rem;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cyan)}
+@keyframes marq{to{transform:translateX(-50%)}}
+
+/* ---- buttons: press ripple, magnetic CTA ---- */
+.rw-ripple{position:absolute;border-radius:50%;pointer-events:none;background:currentColor;opacity:.22;transform:scale(0);animation:ripple .6s var(--ease) forwards}
+@keyframes ripple{to{transform:scale(1);opacity:0}}
+.btn.solid{box-shadow:0 8px 22px -10px var(--glow)}
+.btn.solid:hover{box-shadow:0 14px 30px -10px var(--glow)}
+.lp-cta-row .btn.solid{position:relative}
+.lp-cta-row .btn.solid::after{content:"";position:absolute;inset:-2px;border-radius:inherit;border:2px solid var(--cyan);opacity:0;animation:pulse 3.2s ease-out 2s infinite;pointer-events:none}
+@keyframes pulse{0%{opacity:.7;transform:scale(1)}70%,100%{opacity:0;transform:scale(1.14)}}
+[data-magnet]{transition:transform .35s var(--ease)}
+
+/* ---- cursor orb (fine pointers only) ---- */
+#rw-orb{position:fixed;left:0;top:0;width:340px;height:340px;margin:-170px 0 0 -170px;border-radius:50%;pointer-events:none;z-index:1;background:radial-gradient(circle,var(--glow),transparent 66%);opacity:0;transition:opacity .6s;will-change:transform;mix-blend-mode:normal}
+#rw-orb.on{opacity:.22}
+[data-theme=dark] #rw-orb.on{opacity:.3}
+
+/* ---- app shell: sidebar and dashboard ---- */
+.side .nl{position:relative;transition:background .25s,color .25s,transform .25s var(--ease)}
+.side .nl:hover{transform:translateX(3px)}
+.side .nl.on::before{content:"";position:absolute;left:-.6rem;top:22%;bottom:22%;width:3px;border-radius:3px;background:linear-gradient(var(--b1),var(--cyan));animation:grow .5s var(--spring)}
+@keyframes grow{from{transform:scaleY(0)}}
+.strip>div{transition:background .3s}.strip>div:hover{background:var(--soft)}
+.strip b,.dx-count b,.rp-score b{font-variant-numeric:tabular-nums}
+.bar i{background:linear-gradient(90deg,var(--b1),var(--cyan));background-size:200% 100%;animation:barflow 6s linear infinite}
+@keyframes barflow{to{background-position:-200% 0}}
+.dx-faces img{transition:transform .35s var(--spring)}.dx-faces img:hover{transform:translateY(-4px) scale(1.12);z-index:2}
+.chip{transition:transform .25s var(--spring),background .25s}.chip:hover{transform:translateY(-1px)}
+.toast{animation:toastin .5s var(--spring) both}
+@keyframes toastin{from{opacity:0;transform:translateY(-14px) scale(.96)}}
+.tick.on{animation:tickpop .45s var(--spring)}
+@keyframes tickpop{50%{transform:scale(1.25)}}
+.nudge{transition:transform .3s var(--ease),box-shadow .3s}.nudge:hover{transform:translateY(-2px);box-shadow:var(--lift)}
+
+/* ---- interviewer cards ---- */
+.iv-card{padding:1.3rem 1.2rem 1.2rem;text-align:center;overflow:hidden;height:100%}
+.iv-photo{position:relative;width:104px;margin:0 auto}
+.iv-photo .avatar{width:104px;height:104px;border-radius:50%;object-fit:cover;display:block;border:3px solid var(--surface);box-shadow:0 0 0 2px var(--line2),0 14px 28px -12px var(--glow);transition:box-shadow .4s,transform .5s var(--spring)}
+.iv-card:hover .avatar{box-shadow:0 0 0 2px var(--b1),0 18px 34px -10px var(--glow);transform:scale(1.04)}
+.iv-lvl{position:absolute;right:-6px;bottom:2px;display:flex;gap:2px;padding:4px 6px;border-radius:99px;background:var(--surface);border:1px solid var(--line2)}
+.iv-lvl i{width:5px;height:11px;border-radius:2px;background:var(--line2);transition:background .3s}
+.iv-lvl i.on{background:linear-gradient(var(--cyan),var(--b1))}
+.iv-name{margin-top:.9rem;font-size:1.12rem}
+.iv-role{color:var(--b1);font-size:.85rem;font-weight:600;margin-top:.1rem}
+.iv-bio{margin-top:.55rem;color:var(--mut);font-size:.84rem;line-height:1.5}
+.iv-tags{display:flex;flex-wrap:wrap;gap:.3rem;justify-content:center;margin-top:.8rem}
+
+/* ---- forms: fields glow on focus ---- */
+.field{transition:border-color .25s,box-shadow .25s,background .25s}
+.field:focus{box-shadow:0 0 0 4px var(--soft),0 8px 24px -14px var(--glow)}
+
+/* ---- scrollbars ---- */
+html{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+
+/* ---- skeleton shimmer for anything still loading ---- */
+.np-empty,.skeleton{background:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--b1) 8%,transparent) 50%,transparent 70%);background-size:220% 100%;animation:shimmer 1.8s linear infinite}
+@keyframes shimmer{from{background-position:120% 0}to{background-position:-120% 0}}
+
+/* ---- touch devices and the interview room: quiet ---- */
+@media(hover:none){#rw-orb,.rw-spot,.rw-glare{display:none}[data-tilt]{transform:none!important}}
+.in-room #rw-orb,.in-room #rw-progress,.in-room .rw-spot,.in-room .rw-glare{display:none}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+  .m-pre{opacity:1;transform:none;clip-path:none}.lp-types ul.marquee{animation:none;flex-wrap:wrap;width:auto}
+  #rw-orb,.aurora i,.hero-frame{animation:none}@view-transition{navigation:none}
+}

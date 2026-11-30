@@ -87,8 +87,8 @@ KIND_DIMS = {
     "hackathon": [("technical", 30, "Technical depth", "what truly works in the demo and how it is built"),
                   ("execution", 25, "Working result", "a real, working solution to the problem"),
                   ("reasoning", 10, None, None),
-                  ("communication", 20, "Demo and story", "explains the idea, the demo and the team story clearly"),
-                  ("judgment", 10, None, None), ("professional", 5, "Teamwork", "how the team worked together")],
+                  ("communication", 20, "Demo and story", "explains the idea, the demo and the story behind it clearly"),
+                  ("judgment", 10, None, None), ("professional", 5, "Professionalism", "how honestly and professionally the project and its limits are presented")],
     "certification": [("technical", 55, "Knowledge of the subject", "correct, precise knowledge of the material tested"),
                       ("reasoning", 30, "Applying the knowledge", "applies concepts to new scenarios and explains why"),
                       ("judgment", 15, "Judgment in practice", "chooses the right approach and sees the risks")],
@@ -125,7 +125,7 @@ TABLE_LABELS = {   # the names shown for each scoring area, exactly as published
     "scholarship": {"technical": "Academic ability", "impact": "Achievement and impact", "purpose": "Goals and plan", "communication": "Communication", "professional": "Character and values"},
     "fellowship": {"technical": "Expertise", "vision": "Vision and originality", "impact": "Track record and impact", "communication": "Communication", "purpose": "Plan for the fellowship", "professional": "Character and collaboration"},
     "pitch": {"market": "Market and business case", "traction": "Traction and proof", "technical": "Product knowledge", "communication": "Pitch and story", "judgment": "Judgment on risk", "professional": "Honesty and coachability"},
-    "hackathon": {"technical": "Technical depth", "execution": "Working result", "reasoning": "Reasoning", "communication": "Demo and story", "judgment": "Judgment", "professional": "Teamwork"},
+    "hackathon": {"technical": "Technical depth", "execution": "Working result", "reasoning": "Reasoning", "communication": "Demo and story", "judgment": "Judgment", "professional": "Professionalism"},
     "certification": {"technical": "Knowledge of the subject", "execution": "Applying the knowledge", "judgment": "Judgment in practice"},
 }
 

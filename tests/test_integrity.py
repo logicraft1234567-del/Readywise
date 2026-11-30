@@ -38,7 +38,7 @@ def test_founder_claim_is_never_challenged_without_verified_same_entity():
 
 def test_roles_are_parsed():
     assert ident.role_claim("I am the founder of Orbit") == "founder" and ident.role_claim("I'm a co-founder") == "co_founder"
-    assert ident.role_claim("I led the team") == "team_leader" and ident.role_claim("I built everything myself") == "project_creator"
+    assert ident.role_claim("I built everything myself") == "project_creator"
 
 # --- research findings ---
 def test_other_companys_pricing_is_wrong_entity_not_false():
@@ -101,7 +101,7 @@ PUBLISHED = {
     "scholarship": [("Academic ability", 15), ("Achievement and impact", 25), ("Goals and plan", 15), ("Communication", 20), ("Character and values", 25)],
     "fellowship": [("Expertise", 25), ("Vision and originality", 20), ("Track record and impact", 20), ("Communication", 15), ("Plan for the fellowship", 10), ("Character and collaboration", 10)],
     "pitch": [("Market and business case", 20), ("Traction and proof", 20), ("Product knowledge", 10), ("Pitch and story", 25), ("Judgment on risk", 20), ("Honesty and coachability", 5)],
-    "hackathon": [("Technical depth", 30), ("Working result", 25), ("Reasoning", 10), ("Demo and story", 20), ("Judgment", 10), ("Teamwork", 5)],
+    "hackathon": [("Technical depth", 30), ("Working result", 25), ("Reasoning", 10), ("Demo and story", 20), ("Judgment", 10), ("Professionalism", 5)],
     "certification": [("Knowledge of the subject", 55), ("Applying the knowledge", 30), ("Judgment in practice", 15)],
 }
 

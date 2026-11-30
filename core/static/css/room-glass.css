@@ -140,22 +140,3 @@
 
 /* live voice mode: the conversation is hands-free, so the push-to-talk controls are hidden */
 .live-on #stopbtn,.live-on #send,.live-on #kbbtn,.live-on #limitbox{display:none}
-
-/* ---------- phones: small squares, no caption strip, controls floating at the bottom so they can never leave the screen ---------- */
-@media (max-width:700px),(max-height:500px) and (max-width:950px){
-  .rm-cap{display:none!important}                                   /* the words the AI and you said are in the Transcript button instead */
-  .rm-stagecol{position:relative;padding:.4rem .4rem calc(76px + env(safe-area-inset-bottom,0px));gap:.3rem}
-  .rm-arena{gap:8px;align-content:center}
-  .rm-status{font-size:.74rem;min-height:0;padding:.15rem .7rem}
-  .rm .rm-top{margin:calc(.35rem + env(safe-area-inset-top,0px)) .4rem 0;padding:.4rem .75rem;border-radius:16px}
-  .rm-top .t{max-width:11ch;font-size:.85rem}.rm-prog .lbl{font-size:.7rem;margin-bottom:.2rem}.rm-clock{font-size:.85rem}
-  .rm .rm-ctl{position:absolute;left:0;right:0;bottom:calc(10px + env(safe-area-inset-bottom,0px));margin:0 auto;z-index:4;
-    width:fit-content;max-width:calc(100% - 16px);flex-wrap:nowrap;gap:6px;padding:7px 9px;border-radius:999px;overflow:visible}
-  .rm .rm-ctl .rm-btn{flex:0 1 42px;width:42px;height:42px;min-width:0;padding:0;border-radius:50%}
-  .rm .rm-ctl .rm-btn.end{margin:0 0 0 4px}
-  .rm .rm-ctl .rm-btn svg{width:18px;height:18px}
-  .rm .rm-ctl .rm-sep{display:none}
-  .rm .rm-log{z-index:30}                                           /* the transcript sheet opens above the floating controls */
-  .rm .rm-type{padding:.35rem;border-radius:18px}
-}
-@media (max-width:350px){.rm .rm-ctl{gap:4px;padding:6px 7px}.rm .rm-ctl .rm-btn{flex-basis:38px;width:38px;height:38px}}

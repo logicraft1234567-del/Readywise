@@ -12,7 +12,13 @@ const Live = (() => {
   let acc = [], pos = 0, out = [], cur = null, pending = [], posting = false, srcs = new Set(), speaking = false, history = [];
   let queue = [], awaiting = false, awaitT = 0, lastVoice = 0, ivCount = 0, factUntil = 0, askingTask = false, taskDone = false, taskTries = 0;
   let pendingHand = null, floorAt = 0, floorExch = 0, forced = false, lastOutAt = 0, handGuard = 0, floorWatch = 0, forceGuard = 0, handing = false;
+  let boostUntil = 0;
   const api = { active: false };
+  /* hooks for the environmental awareness feature (env.js): it can ask who is speaking, hand the interviewer a short private note, and ask for pictures more often for a while */
+  api.speakingNow = () => speaking || Date.now() - lastOutAt < 700;
+  api.candidateTalking = () => Date.now() - lastVoice < 1200;
+  api.boostFrames = ms => { boostUntil = Math.max(boostUntil, Date.now() + ms); };
+  api.note = text => { if (!api.active || stopping || closing) return; queue = queue.filter(q => q.kind !== "env").slice(0, 3); enqueue(text, "env"); };   // at most one waiting note; sent only when everyone is quiet
   const sendV = (v, o) => { if (v && v.ws && v.ws.readyState === 1) v.ws.send(JSON.stringify(o)); };
   const send = o => sendV(active, o);   // the candidate and the system talk only to whoever holds the floor
   const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
@@ -219,13 +225,18 @@ const Live = (() => {
   };
 
   /* ---------- camera: one small picture per second, only while the camera is on, sent to whoever holds the floor ---------- */
-  function startFrames() {
+  function startFrames() {   // pictures go to the interviewer who holds the floor: every second normally, or every 2.5 s when environmental awareness is on and nothing is happening (it asks for more pictures when something changes)
     const cv = document.createElement("canvas"), g = cv.getContext("2d");
-    frameT = setInterval(() => {
-      if ((typeof camOff !== "undefined" && camOff) || document.hidden || !active || !active.ws || active.ws.readyState !== 1) return;
-      const v = $("me"); if (!v.videoWidth) return; cv.width = 480; cv.height = Math.round(480 * v.videoHeight / v.videoWidth); g.drawImage(v, 0, 0, cv.width, cv.height);
-      send({ realtimeInput: { video: { data: cv.toDataURL("image/jpeg", .6).split(",")[1], mimeType: "image/jpeg" } } });
-    }, 1000);
+    const step = () => {
+      frameT = setTimeout(() => {
+        if (stopping) return;
+        if (!((typeof camOff !== "undefined" && camOff) || document.hidden || !active || !active.ws || active.ws.readyState !== 1)) {
+          const v = $("me"); if (v.videoWidth) { cv.width = 480; cv.height = Math.round(480 * v.videoHeight / v.videoWidth); g.drawImage(v, 0, 0, cv.width, cv.height); send({ realtimeInput: { video: { data: cv.toDataURL("image/jpeg", .6).split(",")[1], mimeType: "image/jpeg" } } }); }
+        }
+        step();
+      }, (typeof Env !== "undefined" && Env.active && Date.now() > boostUntil) ? 2500 : 1000);
+    };
+    step();
   }
 
   /* ---------- the closing: the lead closes the meeting for everyone ---------- */
@@ -255,7 +266,7 @@ const Live = (() => {
     return true;
   };
   function cleanup() {
-    cancelAnimationFrame(raf); clearInterval(frameT); timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers = []; queue = []; [awaitT, handGuard, floorWatch, forceGuard, endGuard].forEach(clearTimeout);
+    cancelAnimationFrame(raf); clearInterval(frameT); clearTimeout(frameT); timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers = []; queue = []; [awaitT, handGuard, floorWatch, forceGuard, endGuard].forEach(clearTimeout);
     voices.forEach(v => { if (v.ws) { v.ws.onclose = null; try { v.ws.close(); } catch (e) { } v.ws = null; } });
     try { if (node) node.disconnect(); if (mic) mic.disconnect(); } catch (e) { }
     [inCtx, outCtx].forEach(c => { try { c && c.close(); } catch (e) { } }); inCtx = outCtx = node = mic = null; srcs.clear(); api.active = false; document.body.classList.remove("live-on");

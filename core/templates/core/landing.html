@@ -12,7 +12,7 @@
  </div>
  <div class="hero-frame" aria-label="Example of a practice interview">
   <div class="pf-bar"><b>Practice interview</b><span>Example session</span></div>
-  <div class="pf-tiles">{% for i in team|slice:":3" %}<div class="pf-tile" data-who="{{ i.name }}, {{ i.position }}" data-q="{% if forloop.counter == 1 %}Start with the decision you are proudest of. What did it cost you?{% elif forloop.counter == 2 %}You said the team shipped it. What exactly did you ship, and what did you own?{% else %}Before we finish, what would you want to know about this role?{% endif %}"><img src="{% static i.image %}" alt="{{ i.name }}, {{ i.position }}"><span class="pf-n">{{ i.name }}<small>{{ i.position }}</small></span><span class="wv"><i></i><i></i><i></i><i></i><i></i></span></div>{% endfor %}</div>
+  <div class="pf-tiles">{% for i in cast|slice:":3" %}<div class="pf-tile" data-who="{{ i.name }}, {{ i.position }}" data-q="{% if forloop.counter == 1 %}Start with the decision you are proudest of. What did it cost you?{% elif forloop.counter == 2 %}You said it shipped. What exactly did you ship, and what did you own?{% else %}Before we finish, what would you want to know about this role?{% endif %}"><img src="{% static i.image %}" alt="{{ i.name }}, {{ i.position }}"><span class="pf-n">{{ i.name }}<small>{{ i.position }}</small></span><span class="wv"><i></i><i></i><i></i><i></i><i></i></span></div>{% endfor %}</div>
   <div class="pf-cap"><div data-speaker>Panel</div><p data-cap>Start with the decision you are proudest of. What did it cost you?</p></div>
   <div class="pf-note"><span class="tag t-candidate_reported">candidate-reported</span>Candidates mention a system design round.<small>seen in 3 sources</small></div>
  </div>
@@ -55,7 +55,7 @@
 <section id="panel" class="sec wrap" style="padding-top:2rem">
  <div class="lp-panel-head"><div><h2 class="lp-h2">Meet your panel.</h2><p class="lp-lead" style="margin-top:1.1rem">You don’t pick the panel or the difficulty. ReadyWise assigns them from your research, the way a real hiring process would.</p></div>
  <ul class="lp-facts"><li><i data-lucide="check" width="17"></i>Three interviewers at most</li><li><i data-lucide="check" width="17"></i>One speaks at a time, the rest listen</li><li><i data-lucide="check" width="17"></i>Each sees only the memory they need</li></ul></div>
- <div class="lp-team">{% for i in team|slice:":4" %}<figure class="rv"><img src="{% static i.image %}" alt="{{ i.name }}" loading="lazy"><figcaption><b>{{ i.name }}</b><span class="role">{{ i.position }}</span><p>{{ i.personality }}</p></figcaption></figure>{% endfor %}</div>
+ <div class="lp-panel">{% for i in cast|slice:":4" %}<figure class="rv"><img src="{% static i.image %}" alt="{{ i.name }}" loading="lazy"><figcaption><b>{{ i.name }}</b><span class="role">{{ i.position }}</span><p>{{ i.personality }}</p></figcaption></figure>{% endfor %}</div>
 </section>
 
 <section id="features" class="sec wrap" style="padding-top:2rem">
@@ -82,10 +82,10 @@
    <div class="fx-pane" data-fx-pane="live"><div class="ui-h"><b>Transcript</b><span>Live</span></div>
     <div class="ui-bubble"><b>Technical lead</b>You mentioned the cache. What happens when it goes down?</div>
     <div class="ui-bubble me"><b>You</b>Requests fall through to the database, so I added a rate limit in front of it.</div>
-    <div class="ui-bubble"><b>HR director</b>Hold on. Who decided on the rate limit, you or the team?</div></div>
+    <div class="ui-bubble"><b>HR director</b>Hold on. Who decided on the rate limit, you or someone else?</div></div>
    <div class="fx-pane" data-fx-pane="replay"><div class="ui-h"><b>Timeline</b><span>Session of 18 minutes</span></div>
     <div class="ui-row"><span class="ui-time">02:14</span><div class="grow"><span class="tag t-confirmed">positive</span> Clear opening, one concrete result.</div></div>
-    <div class="ui-row"><span class="ui-time">07:41</span><div class="grow"><span class="tag t-candidate_reported">improve</span> Answer drifted into the team’s work.<div class="ui-better"><b>A stronger answer:</b> I owned the rate limit. I proposed it, built it and measured the drop in timeouts.</div></div></div></div>
+    <div class="ui-row"><span class="ui-time">07:41</span><div class="grow"><span class="tag t-candidate_reported">improve</span> Answer drifted away from your own part.<div class="ui-better"><b>A stronger answer:</b> I owned the rate limit. I proposed it, built it and measured the drop in timeouts.</div></div></div></div>
    <div class="fx-pane" data-fx-pane="memory"><div class="ui-h"><b>Skills memory</b><span>Updated after each session</span></div>
     <div class="ui-skill"><div class="top"><b>Strategy</b><span>72</span></div><div class="bar"><i style="width:72%"></i></div></div>
     <div class="ui-skill"><div class="top"><b>Technical depth</b><span>48</span></div><div class="bar"><i style="width:48%"></i></div></div>
@@ -114,7 +114,7 @@
 
 <section id="guide" class="sec wrap">
  <div class="lp-split" style="gap:5rem">
-  <div class="lp-sticky"><h2 class="lp-h2">New here? Start in five minutes.</h2><p class="lp-lead" style="margin-top:1.1rem">Five actions take you from sign-up to your first practice interview.</p><div class="lp-cta-row"><button type="button" class="btn solid" data-film-open="walk"><span class="st-play-badge" aria-hidden="true" style="color:#fff"></span><span class="bl">Watch the walkthrough</span><span class="bs">Watch</span></button><a class="btn" href="{% url 'guide' %}"><span class="bl">Read the full guide</span><span class="bs">Full guide</span></a></div></div>
+  <div class="lp-sticky"><h2 class="lp-h2">New here? Start in five minutes.</h2><p class="lp-lead" style="margin-top:1.1rem">Five actions take you from sign-up to your first practice interview.</p><div class="lp-cta-row"><a class="btn solid" href="{% url 'guide' %}"><span class="bl">Read the full guide</span><span class="bs">Full guide</span></a></div></div>
   <ol class="lp-quick">
    <li><b>Create an account</b> and answer the guided questions. Skip any you like.</li>
    <li><b>Add your CV</b> and the job or programme description, so the interview is about you.</li>
@@ -137,17 +137,15 @@
 
 <section class="wrap" style="padding-bottom:1rem"><div class="lp-cta"><div><h2>Walk in already ready.</h2><p>Set up a workspace in a minute. Add the role and your CV, and ReadyWise does the research.</p></div><a class="btn solid" href="{% url 'register' %}"><span class="bl">Create my interview workspace</span><span class="bs">Create workspace</span></a></div></section>
 
-<section id="contact" class="sec wrap lp-contact"><div><h2 class="lp-h2">Talk to the ReadyWise team.</h2><p class="lp-lead" style="margin-top:1.1rem">Questions or feedback? Send a message and we’ll reply by email.</p></div>
+<section id="contact" class="sec wrap lp-contact"><div><h2 class="lp-h2">Talk to us.</h2><p class="lp-lead" style="margin-top:1.1rem">Questions or feedback? Send a message and we’ll reply by email.</p></div>
 <form method="post" action="{% url 'contact' %}" class="glass">{% csrf_token %}<label class="l" for="c-name" style="margin-top:0">Name</label><input id="c-name" class="field" name="name" required autocomplete="name"><label class="l" for="c-email">Email</label><input id="c-email" class="field" type="email" name="email" required autocomplete="email"><label class="l" for="c-msg">Message</label><textarea id="c-msg" class="field" rows="4" name="message" required></textarea><button class="btn solid" style="margin-top:1.3rem">Send message</button></form></section>
 
 
-{% include 'core/_film.html' with fid='walk' flabel='How to use ReadyWise: a walkthrough' %}
-{% include 'core/_film_team.html' %}
-<script src="{% static 'js/stage.js' %}" defer></script><script src="{% static 'js/film.js' %}"></script><script src="{% static 'js/story-video.js' %}" defer></script><script src="{% static 'js/guide-film.js' %}"></script>
+<script src="{% static 'js/stage.js' %}" defer></script><script src="{% static 'js/story-video.js' %}" defer></script>
 
 <footer class="lp-foot"><div class="wrap"><div class="cols">
  <div><a class="logo" href="{% url 'landing' %}"><img src="{% static 'img/mark.svg' %}" alt="">ReadyWise</a><p style="margin-top:.9rem;color:var(--mut);max-width:34ch;font-size:.92rem">Your personal AI interview department.</p></div>
- <div><h4>Product</h4><ul><li><a href="#how">How it works</a></li><li><a href="#panel">The panel</a></li><li><a href="#features">Features</a></li><li><a href="{% url 'guide' %}">How to use ReadyWise</a></li><li><a href="#guide" data-film-open="walk">Watch the walkthrough</a></li><li><a href="#faq">FAQ</a></li><li><a href="#film">Watch the film</a></li><li><a href="#story" data-story-open data-src="{% static 'video/story.mp4' %}" data-poster="{% static 'img/story-poster.jpg' %}">Watch the story</a></li></ul></div>
+ <div><h4>Product</h4><ul><li><a href="#how">How it works</a></li><li><a href="#panel">The panel</a></li><li><a href="#features">Features</a></li><li><a href="{% url 'guide' %}">How to use ReadyWise</a></li><li><a href="#faq">FAQ</a></li><li><a href="#film">Watch the film</a></li><li><a href="#story" data-story-open data-src="{% static 'video/story.mp4' %}" data-poster="{% static 'img/story-poster.jpg' %}">Watch the story</a></li></ul></div>
  <div><h4>Account</h4><ul><li><a href="{% url 'login' %}">Log in</a></li><li><a href="{% url 'register' %}">Create an account</a></li><li><a href="#contact">Contact</a></li></ul></div></div>
  <div class="legal"><span>ReadyWise prepares you. It never predicts hiring, admission or visa decisions.</span><a href="#" onclick="sessionStorage.removeItem('rw-intro');location.reload();return false">Replay intro</a></div></div></footer>
 {% endblock %}
