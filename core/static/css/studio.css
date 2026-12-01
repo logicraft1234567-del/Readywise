@@ -317,3 +317,11 @@ html body .tk{border-left:1px solid var(--line)}
 html body .rp-hero{background:var(--surface)}
 html body .rp-score{background:none;border-radius:0}
 html body .rp-score b{color:var(--b1)}
+
+/* report: the parts of the interview */
+.rp-stages{list-style:none;margin:0;padding:0;border-top:1px solid var(--ink)}
+.rp-stages li{display:grid;grid-template-columns:2.4rem minmax(0,1fr) auto;gap:1rem;align-items:baseline;padding:.9rem 0;border-bottom:1px solid var(--line);opacity:.6}
+.rp-stages li.ran{opacity:1}
+.rp-stg-n{font-family:var(--display);font-weight:300;font-size:1.7rem;line-height:1;color:var(--amber)}
+.rp-stages b{font-weight:600}.rp-stages small{display:block;color:var(--mut);font-size:.85rem}
+.rp-stages em{font-style:normal;color:var(--ink2);font-size:.85rem;white-space:nowrap}

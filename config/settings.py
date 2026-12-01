@@ -34,6 +34,7 @@ FACTCHECK_GEMINI_KEYS = _env_keys("FACTCHECK_GEMINI_KEYS", "FACTCHECK_GEMINI_KEY
 FACTCHECK_GEMINI_MODELS = [m.strip() for m in os.environ.get("FACTCHECK_GEMINI_MODELS", "gemini-2.5-flash,gemini-2.0-flash").split(",") if m.strip()]
 # Live voice interview (Gemini Live, audio in/audio out). Create the key at https://aistudio.google.com/apikey in a project WITHOUT billing so it stays on the free tier.
 LIVE_GEMINI_KEYS = _env_keys("LIVE_GEMINI_KEYS", "LIVE_GEMINI_KEY")
+ASSESSMENT_TIER = int(os.environ.get("ASSESSMENT_TIER", "1"))   # 1 = the first three assessment stages per interview type; 2 = three or four more; 3 = every stage (the final shape). See services/assessments.py
 LIVE_MODEL = os.environ.get("LIVE_MODEL", "gemini-3.8-live")
 FACTCHECK_SECONDS = float(os.environ.get("FACTCHECK_SECONDS", "2"))   # most the panel waits for the check before it asks its next question (a slower check is saved when it arrives and used on the turn after)
 def _models(name, default): return [m.strip() for m in os.environ.get(name, default).split(",") if m.strip()]

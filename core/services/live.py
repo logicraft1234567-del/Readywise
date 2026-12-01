@@ -4,7 +4,7 @@
 The audio itself travels browser <-> Google. Transcripts come back through room_live_turns and are saved as ordinary Turn rows."""
 import datetime, hashlib, itertools
 from django.conf import settings
-from . import agents, environment
+from . import agents, environment, assessments
 from . import transcript as tsq
 
 _turn = itertools.count()   # hands each new interview the next key, so several live interviews at once spread over all the keys
@@ -52,6 +52,14 @@ def begin_rule(iv, panel, first):
                                      "then ask your first question from your areas. Do not describe what you will do.")
     return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say only your first name and your job title in ONE short sentence (never the company or organisation), then react to the candidate's last answer and ask your first question."
 
+def stages_block(sess):
+    """The parts this interview is made of, so the voice interviewer knows the shape. The system sends a STAGE CHANGE message when a new part begins."""
+    st = assessments.ensure(sess)
+    if len(st) < 2: return ""
+    lines = "\n".join(f"{i + 1}. {x['label']} (about {x['minutes']} minutes): {assessments.CATALOGUE[x['key']]['directive']}" for i, x in enumerate(st))
+    return ("ASSESSMENT PLAN: this interview has several parts, run in this order. Start with part 1 and stay inside the current part until the system sends a STAGE CHANGE message; "
+            "then move on naturally in one short sentence and begin the new part.\n" + lines + "\n")
+
 def instruction(sess, iv=None):
     ws = sess.workspace; panel = panel_of(sess); iv = iv or panel[0]; solo = len(panel) == 1; p = agents.profile_of(ws.user); lang = agents.session_language(sess); first = agents.first_name_of(ws.user, p)
     if not sess.agenda: agents.build_agenda(sess, panel)   # the whole panel shares one plan; each interviewer owns some areas
@@ -61,7 +69,7 @@ def instruction(sess, iv=None):
 YOU: {iv.name}, {iv.position}. Personality: {iv.personality}. Style: {iv.style}. Responsible for: {iv.responsibilities}. Difficulty: {iv.difficulty}.
 Question themes (inspiration only, adapt, never read out): {iv.question_bank.replace(chr(10), ' | ') or 'none'}. Listens for: {iv.rubric or 'n/a'}.
 {plan_block(sess, iv, panel)}
-ROLE LENS: {agents.role_lens(ws)}
+{stages_block(sess)}ROLE LENS: {agents.role_lens(ws)}
 INTERVIEW BRIEF: {agents._brief(ws, 1400)}
 {agents.past_context(sess, 14)}INTERVIEW TYPE GUIDE: {agents.kinds.profile(ws.kind)['guide']}
 DIFFICULTY (set by the system): {ws.difficulty}. The candidate prefers a {style} interviewer. Never be abusive or humiliating. Conduct the whole interview in {lang}. The candidate speaks {lang} for the whole interview: understand and transcribe their speech as {lang} only, and if a sound is unclear ask them to repeat it rather than guessing words in another language.

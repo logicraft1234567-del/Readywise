@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import *
-from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment
+from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment, assessments
 from .services import transcript as tsq, findings as fnd
 from . import jobs
 
@@ -470,6 +470,7 @@ def room(request, pk):
     if not s.workspace.panel.exists(): panelplan.allocate(s.workspace)   # ReadyWise, not the candidate, decides who is on the panel
     cands = agents.session_panel(s)
     return render(request, "core/room.html", {"doc_list": agents.doc_checklist(s.workspace), "s": s, "ws": s.workspace, "panel": cands, "limit": LIMITS.get(s.mode, 0), "rec_lang": langs.code(agents.session_language(s)), "lang": agents.session_language(s),
+        "stages": assessments.public(assessments.ensure(s)), "stages_json": json.dumps(assessments.public(s.stages)),
         "panel_json": json.dumps([_iv(i) for i in cands])})
 
 @login_required
@@ -521,7 +522,10 @@ def room_turn(request, pk):
     if end:   # the interview is over: the evaluation starts now, while the closing words are still being spoken, so the report is ready almost at once
         try: jobs.prefetch_evaluation(s.pk)
         except Exception: pass
-    return JsonResponse({"speaker": _iv(t.speaker), "text": t.text, "end": end, "reason": getattr(t, "end_reason", ""), "intro": intro, "limit": LIMITS.get(s.mode, 0), "turn_id": t.id, "grounded": getattr(t, "grounded", None), "challenge": getattr(t, "challenge", None), "n": s.turns.filter(role="interviewer").count()})
+    st, si = assessments.current(s, elapsed); lim = LIMITS.get(s.mode, 0)
+    if st and st["key"] == "rapid_fire" and not end: lim = 45 if not lim else min(lim, 45)   # the rapid-fire round keeps answers short whatever the mode
+    stage = {"label": st["label"], "key": st["key"], "i": si + 1, "n": len(s.stages), "minutes": st["minutes"]} if st else None
+    return JsonResponse({"speaker": _iv(t.speaker), "text": t.text, "end": end, "reason": getattr(t, "end_reason", ""), "intro": intro, "limit": lim, "stage": stage, "turn_id": t.id, "grounded": getattr(t, "grounded", None), "challenge": getattr(t, "challenge", None), "n": s.turns.filter(role="interviewer").count()})
 
 @login_required
 @require_POST
@@ -632,7 +636,7 @@ def report(request, pk):
     skills = [{"label": l, "score": ev.scores.get(c)} for c, l in CATS if ev and isinstance(ev.scores.get(c), (int, float)) and wt.get(c, 5) >= 3]
     checks = [fnd.migrate_legacy(c) for c in (ev.checks if ev else []) if isinstance(c, dict)]
     bd = (ev.breakdown or {}) if ev else {}
-    ctx_ = {"s": s, "ws": s.workspace, "ev": ev, "rp": rp, "skills": skills, "turns": s.turns.select_related("speaker"),
+    ctx_ = {"s": s, "ws": s.workspace, "ev": ev, "rp": rp, "skills": skills, "stage_report": assessments.report(s) if len(s.stages or []) > 1 else [], "turns": s.turns.select_related("speaker"),
             "verified_false": [c for c in checks if c["classification"] == fnd.VERIFIED_FALSE and c.get("penalty_eligible")],   # the only external findings that can cost points
             "research_checks": [c for c in checks if not (c["classification"] == fnd.VERIFIED_FALSE and c.get("penalty_eligible"))],   # shown separately: never part of the performance score
             "dims_assessed": [d for d in bd.get("dimensions", []) if d.get("weight") and d.get("assessed")], "dims_unassessed": [d for d in bd.get("dimensions", []) if d.get("weight") and not d.get("assessed")],
@@ -727,6 +731,7 @@ def room_live_challenge(request, pk):
     try: body = json.loads(request.body or b"{}")
     except ValueError: body = {}
     plan = agents.build_plan(s)
+    if len(assessments.ensure(s)) > 1: return JsonResponse({"challenge": None, "final": True})   # staged interviews set their hands-on tasks stage by stage (room_live_stage)
     if s.challenge or plan is None or remaining <= 540: return JsonResponse({"challenge": None, "final": True})
     if s.turns.filter(role="interviewer").count() < 4 and body.get("answer") is None: return JsonResponse({"challenge": None, "final": False})
     if plan == "ask":   # research could not tell whether this interview has a coding exercise: the interviewer asks the candidate once
@@ -740,6 +745,30 @@ def room_live_challenge(request, pk):
     if not ch or not ch.get("brief"): return JsonResponse({"challenge": None, "final": False})
     s.challenge = ch; s.save(update_fields=["challenge"])
     return JsonResponse({"challenge": ch, "final": True})
+
+@login_required
+@require_POST
+@ajax
+def room_live_stage(request, pk):
+    """Live voice interviews: which assessment stage the clock is in. When a new stage begins the browser gets its instruction for the interviewer, and when the stage is a
+    hands-on task, the task itself (set once per stage). Quiet when nothing changed."""
+    s = mine(Session, request, pk)
+    if s.status != "open": return JsonResponse({"staged": False})
+    stages = assessments.ensure(s)
+    if len(stages) < 2: return JsonResponse({"staged": False})
+    elapsed = int((timezone.now() - s.started_at).total_seconds()); st, si = assessments.current(s, elapsed)
+    a = s.assessment or {}; seen = a.get("live_stage", -1); out = {"staged": True, "stage": {"label": st["label"], "key": st["key"], "i": si + 1, "n": len(stages), "minutes": st["minutes"]}, "text": "", "challenge": None}
+    if seen != si:
+        a = dict(a); a["live_stage"] = si; s.assessment = a; s.save(update_fields=["assessment"])
+        if seen != -1: out["text"] = "STAGE CHANGE. " + assessments.directive(st, True, False)
+    if st["mode"] == "build" and f"b{si}" not in (a.get("launched") or []) and ws_time_left(s, elapsed) > 120:
+        agents._stage_mark(s, si, f"b{si}")
+        try: ch = agents.make_challenge(s, st["build"])
+        except ai.AIError: ch = None
+        if ch and ch.get("brief"): s.challenge = ch; s.save(update_fields=["challenge"]); out["challenge"] = ch
+    return JsonResponse(out)
+
+def ws_time_left(s, elapsed): return s.workspace.duration * 60 - elapsed
 
 # ---------- rescheduling ----------
 @login_required

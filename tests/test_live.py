@@ -92,8 +92,9 @@ def test_supported_claims_produce_no_note(client_in):
 
 def test_task_is_set_only_after_enough_conversation_and_only_once(client_in, monkeypatch):
     c = client_in; ws, s = _open(c); ws.duration = 30; ws.save()
+    s.stages = [{"key": "panel", "label": "Panel interview", "mode": "talk", "build": None, "blurb": "", "minutes": 30, "start": 0, "end": 1800}]; s.save(update_fields=["stages"])   # a one-part interview keeps the original single optional task
     ch = {"title": "Sum", "brief": "Add numbers", "format": "code", "language": "javascript", "starter": "", "tests": [], "minutes": 10, "spoken": "Try this."}
-    monkeypatch.setattr(agents, "build_plan", lambda sess: "code"); monkeypatch.setattr(agents, "make_challenge", lambda sess: ch)
+    monkeypatch.setattr(agents, "build_plan", lambda sess: "code"); monkeypatch.setattr(agents, "make_challenge", lambda sess, fmt=None: ch)
     post = lambda: c.post(f"/room/{s.pk}/live/challenge/", content_type="application/json", data="{}").json()
     r = post(); assert r["challenge"] is None and r["final"] is False   # too early
     _talk(s, 4); r = post(); assert r["challenge"]["title"] == "Sum" and r["final"] is True
@@ -180,3 +181,22 @@ def test_reconnect_token_request_is_for_one_interviewer(client_in, monkeypatch):
     with override_settings(LIVE_GEMINI_KEYS=["k"]):
         c.post(f"/room/{s.pk}/live/token/", content_type="application/json", data=json.dumps({"iv": 7}))
     assert seen["only"] == 7
+
+
+def test_a_staged_live_interview_announces_each_new_part_once_and_sets_the_task_of_a_task_stage(client_in, monkeypatch):
+    c = client_in; ws, s = _open(c); ws.duration = 30; ws.save()
+    ch = {"title": "Sum", "brief": "Add numbers", "format": "code", "language": "javascript", "starter": "", "tests": [], "minutes": 5, "spoken": "Try this."}
+    monkeypatch.setattr(agents, "make_challenge", lambda sess, fmt=None: ch)
+    s.stages = [{"key": "panel", "label": "Panel interview", "mode": "talk", "build": None, "blurb": "", "minutes": 0, "start": 0, "end": 0},
+                {"key": "technical_task", "label": "Technical task", "mode": "build", "build": "code", "blurb": "", "minutes": 30, "start": 0, "end": 1800}]; s.save(update_fields=["stages"])
+    post = lambda: c.post(f"/room/{s.pk}/live/stage/", content_type="application/json", data="{}").json()
+    r = post(); assert r["staged"] and r["stage"]["key"] == "technical_task" and r["challenge"]["title"] == "Sum"
+    r = post(); assert r["challenge"] is None and r["text"] == ""      # the task is set once, and nothing is announced twice
+    s.refresh_from_db(); assert s.challenge["title"] == "Sum"
+
+
+def test_the_live_interviewer_is_told_the_parts_in_order(client_in):
+    from core.services import live
+    c = client_in; ws, s = _open(c); ws.kind = "graduate"; ws.save()
+    text = live.instruction(s)
+    assert "ASSESSMENT PLAN" in text and "Business case" in text and text.index("Panel interview") < text.index("Business case")

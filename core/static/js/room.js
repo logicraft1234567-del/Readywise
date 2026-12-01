@@ -114,9 +114,12 @@ function bars(id, lv) { const t = $("tile" + id); if (!t) return; t.classList.to
 function caption(text, me) { const p = $("cap"); p.textContent = text || ""; p.className = me ? "me" : ""; }
 function logMsg(who, text, cls) { const d = document.createElement("div"); d.className = "rm-msg " + cls; d.innerHTML = "<b></b><div></div>"; d.firstChild.textContent = who; d.lastChild.textContent = text; $("msgs").appendChild(d); $("msgs").scrollTop = 1e9; return d; }
 function setState(t) { $("state").textContent = t; }
+let STAGE = null;
 function progress(d) {   // the length of the interview is the clock, not a number of questions
   const k = (d.n || qCount) - PANEL.length;
-  $("qlabel").textContent = BENCH ? "Hands-on task" : d.intro || k < 1 ? "Introductions" : d.end ? "Closing" : `Question ${k}`;
+  if (d.stage) STAGE = d.stage;   // the assessment stage the interview is in (name, position in the sequence)
+  const where = STAGE ? ` · ${STAGE.i} of ${STAGE.n}` : "", sname = STAGE && STAGE.n > 1 ? STAGE.label : "";
+  $("qlabel").textContent = BENCH ? "Hands-on task" + (sname ? ` · ${sname}` : "") : d.intro || k < 1 ? "Introductions" : d.end ? "Closing" : (sname ? `${sname}${where}` : `Question ${k}`);
   tickBar();
 }
 function tickBar() { if (t0) $("pbar").style.width = Math.min(100, (Date.now() - t0) / (DUR * 60000) * 100) + "%"; }

@@ -10,6 +10,8 @@
     <p class="sub">{{ ws.duration }} minute interview, {{ s.mode }} mode.{% if limit %} You have {{ limit }} seconds per answer.{% endif %} Your panel is set for this interview. Once you join, it is the real thing: you will not be able to pause it. Check your camera and microphone, then join.</p>
     {% if doc_list %}<div class="rm-row" style="display:block;margin:.4rem 0 .8rem"><b>Documents on file</b><div class="text-sm" style="opacity:.85">{% for d in doc_list %}{% if d.have %}✓{% else %}○{% endif %} {{ d.label }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% if doc_list|length %}<a href="{% url 'ws' ws.pk %}#panel" style="text-decoration:underline">Add or change documents</a> <span style="opacity:.7">(not possible once the interview starts)</span>{% endif %}</div>{% endif %}
     <h2 style="margin:0 0 .6rem;font-size:.95rem;font-weight:600">Your panel</h2><div class="rm-people" id="people">{% for i in panel %}<div class="rm-person on" data-i="{{ forloop.counter0 }}"><img src="{% static i.image %}" alt=""><div><b>{{ i.name }}</b><small>{{ i.position }}. {{ i.responsibilities|truncatechars:110 }}</small></div></div>{% endfor %}</div>
+    {% if stages|length > 1 %}<h2 class="rm-stg-h">This interview has {{ stages|length }} parts</h2>
+    <ol class="rm-stages" id="stagelist">{% for st in stages %}<li><span class="rm-stg-n">{{ forloop.counter }}</span><div><b>{{ st.label }}</b><small>{{ st.blurb }}</small></div><em>{{ st.minutes|floatformat:"-1" }} min</em></li>{% endfor %}</ol>{% endif %}
   </div>
   <div class="rm-check">
     <div class="rm-me"><video id="pre" autoplay muted playsinline></video></div>
@@ -83,7 +85,7 @@
 </div>
 
 <script>
-const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}",WSID={{ ws.pk }};
+const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},STAGES={{ stages_json|safe }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}",WSID={{ ws.pk }};
 </script>
 <script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script><script src="{% static 'js/env.js' %}"></script>
 {% endblock %}

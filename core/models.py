@@ -83,6 +83,7 @@ class Session(models.Model):
     panel_ids = models.JSONField(default=list, blank=True)  # interviewer ids the candidate chose for this session (1 to 3); empty = the workspace panel
     agenda = models.JSONField(default=list, blank=True)     # the panel's shared plan: who covers which area, in what order, how many attempts were made
     assessment = models.JSONField(default=dict, blank=True)  # the private assessment record: role rubric, evidence per competency, objectives done, a short log per answer (never shown to the candidate)
+    stages = models.JSONField(default=list, blank=True)     # the assessment stages of this interview (services/assessments.py): label, kind, minutes, start and end on the interview clock
     board = models.JSONField(default=dict, blank=True)      # what the panel has learned so far: claims, gaps, contradictions (shared by all interviewers)
 
 class Turn(models.Model):

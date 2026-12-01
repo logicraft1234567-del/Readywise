@@ -23,3 +23,14 @@
 - Dashboard opens with a "mission control" hero: greeting, streak flame, one clear next move and an animated plan-progress ring.
 - Landing page: numbers band with count-up, problem cards with icons, timeline with pulsing steps, and a closing call to action over a moving aurora.
 - App-wide: soft light behind every page, glass header, page-enter animation, sliding sidebar indicator, numbered step badges, and a fade between pages in browsers without view transitions.
+
+## Assessment stages (one interview, several assessments)
+
+An interview is now a sequence of stages chosen by interview type and fitted to the length the user sets (`Workspace.duration`).
+- `core/services/assessments.py` holds the stage catalogue (panel, behavioural, role skills, technical task, written work sample, system design, business case, prioritisation, presentation defence, rapid-fire, cross-examination, role-play, academic reasoning, oral defence) and the plan for each of the 11 interview types.
+- `ASSESSMENT_TIER` (env, default `1`) controls the rollout: `1` = the first three stages per type, `2` = three or four more, `3` = every stage (the final shape). No code change is needed to move between tiers.
+- The plan is stored once per session (`Session.stages`, migration `0026`), so changing the tier never reshuffles an interview already under way.
+- Standard room: `agents.next_turn` adds the current stage's directive to the interviewers' prompt, sets a stage's hands-on task when the stage begins (`make_challenge(sess, fmt)`), and the room's top bar shows the stage. Rapid-fire stages cap answers at 45 seconds.
+- Live voice room: `live.instruction` lists the parts; `POST /room/<pk>/live/stage/` announces each new part once and sets a task stage's task. The old single optional coding exercise still applies to one-part interviews.
+- The lobby shows the parts and their minutes; the report lists which parts ran.
+- Tests: `tests/test_assessments.py`, plus staged cases in `tests/test_live.py` and `tests/test_room_live.py`.

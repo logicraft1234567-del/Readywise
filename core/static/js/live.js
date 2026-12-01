@@ -198,6 +198,19 @@ const Live = (() => {
     const it = queue.shift(); if (it.run) { try { it.run(); } catch (e) { } }
     send({ realtimeInput: { text: it.text } }); awaiting = true; clearTimeout(awaitT); awaitT = setTimeout(() => { awaiting = false; }, 20000);
   }
+  let stageBusy = false;
+  async function pollStage() {   // assessment stages: the server says when a new part of the interview begins, and sets the hands-on task of a task stage
+    if (STAGES.length < 2 || stageBusy || closing || stopping) return; stageBusy = true;
+    try {
+      const r = await post(`/room/${SID}/live/stage/`, {}); if (!r || !r.staged) return;
+      const q = $("qlabel"); if (q && !(typeof BENCH !== "undefined" && BENCH)) q.textContent = `${r.stage.label} · ${r.stage.i} of ${r.stage.n}`;
+      if (r.text && !closing && !stopping) enqueue(r.text, "stage");
+      const ch = r.challenge; if (ch && !closing && !stopping) {
+        enqueue(`HANDS-ON TASK. You are now giving the candidate a hands-on task. It has just appeared on their screen (title: "${ch.title}"). Say this to them in your own natural words, at most 50 words, and do not read the task out: ${ch.spoken}\nThen stop talking and stay quiet while they work. Ask no question until they submit.`, "task", true, () => openBench(ch));
+      }
+    } catch (e) { }
+    stageBusy = false;
+  }
   async function pollFacts() {   // the fact-check runs on the server; a wrong or implausible claim is passed to the interviewer who holds the floor, once
     if (stopping || Date.now() > factUntil || queue.some(q => q.kind === "fact")) return;
     try { const r = await post(`/room/${SID}/live/facts/`, {}); if (r && r.text) enqueue(r.text, "fact"); } catch (e) { }
@@ -206,7 +219,7 @@ const Live = (() => {
   /* ---------- hands-on task ---------- */
   let buildAsked = false, askSent = false, askIv = 0, buildAnswered = false;
   async function maybeTask(ans) {   // ans: the candidate's reply to "would you like a short coding exercise?" (only when research could not tell and the interviewer asked)
-    if (taskDone || askingTask || closing || stopping || (ans === undefined && (ivCount < 4 || buildAsked)) || taskTries >= 6 || (typeof BENCH !== "undefined" && BENCH)) return;
+    if (STAGES.length > 1 || taskDone || askingTask || closing || stopping || (ans === undefined && (ivCount < 4 || buildAsked)) || taskTries >= 6 || (typeof BENCH !== "undefined" && BENCH)) return;
     askingTask = true; taskTries++;
     try {
       const r = await post(`/room/${SID}/live/challenge/`, ans === undefined ? {} : { answer: ans }); if (r.final) taskDone = true;
@@ -260,7 +273,7 @@ const Live = (() => {
       const keep = voices.map(v => PANEL.find(p => p.id === v.id) || Object.assign({ gender: "m" }, v)); PANEL.length = 0; keep.forEach(p => PANEL.push(p)); buildStage(); layoutSquares();
     } catch (e) { cleanup(); toast((e && e.message ? e.message : "The live voice is unavailable") + " Using the standard interview."); return false; }
     api.active = true; document.body.classList.add("live-on"); setState("Listening…"); floorAt = Date.now(); floorExch = 0; active.spoke = 0;
-    send({ realtimeInput: { text: meta.opening } }); startFrames(); raf = requestAnimationFrame(loop); timers.push(setInterval(pump, 600), setInterval(pollFacts, 4000), setInterval(floorPolicy, 4000));
+    send({ realtimeInput: { text: meta.opening } }); startFrames(); raf = requestAnimationFrame(loop); timers.push(setInterval(pump, 600), setInterval(pollFacts, 4000), setInterval(pollStage, 6000), setInterval(floorPolicy, 4000));
     const lim = meta.limit_s; timers.push(setTimeout(startClosing, Math.max(30, lim - 90) * 1000));
     timers.push(setTimeout(() => finish(), (lim + 75) * 1000));   // safety net if the closing never completes
     return true;

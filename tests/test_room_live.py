@@ -48,7 +48,9 @@ def test_software_role_gets_a_hands_on_coding_task_and_its_review_sees_the_code(
     c = client_in; ws, s = _session(c); ws.kind = "employment"; ws.position = "Senior Backend Developer"; ws.research = {"assessment": {"build": "coding", "status": "confirmed", "why": "reported live coding round"}}; ws.save()
     assert agents.build_plan(s) == "code"   # the research confirmed a coding exercise
     ch = {"title": "Sum", "brief": "Sum a list.", "format": "code", "language": "javascript", "starter": "function solve(a){}", "tests": [{"args": [[1, 2]], "expected": 3}], "minutes": 10, "spoken": "Here is a task."}
-    monkeypatch.setattr(agents, "make_challenge", lambda sess: ch)
+    monkeypatch.setattr(agents, "make_challenge", lambda sess, fmt=None: ch)
+    s.stages = [{"key": "panel", "label": "Panel interview", "mode": "talk", "build": None, "blurb": "", "minutes": 0, "start": 0, "end": 0},
+                {"key": "technical_task", "label": "Technical task", "mode": "build", "build": "code", "blurb": "", "minutes": 30, "start": 0, "end": 1800}]; s.save(update_fields=["stages"])   # the task belongs to its own stage, which begins right after the introductions
     got = None
     for _ in range(12):
         r = post_json(c, f"/room/{s.pk}/turn/", {"answer": None if got is None else "I would use a hash map to keep lookups fast."}).json()

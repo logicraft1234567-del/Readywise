@@ -3,7 +3,7 @@ import json, re
 from datetime import date, timedelta
 from django.utils import timezone
 from django.conf import settings
-from . import ai, kinds, panelplan, factcheck, scoring, environment
+from . import ai, kinds, panelplan, factcheck, scoring, environment, assessments
 from . import identity as ident, findings as fnd, transcript as tsq, questions as qq
 from ..models import *
 
@@ -200,9 +200,9 @@ def build_plan(sess):
 def set_build_choice(sess, v):
     a = dict(sess.assessment or {}); a["build_choice"] = v; sess.assessment = a; sess.save(update_fields=["assessment"])
 
-def make_challenge(sess):
+def make_challenge(sess, fmt=None):
     """The panel sets ONE small, clearly written task (3 to 6 minutes). For code the checks run in the candidate's own browser (JavaScript); other languages are reviewed by the panel."""
-    ws = sess.workspace; plan = build_plan(sess); fmt = "document" if plan == "document" else "code"
+    ws = sess.workspace; plan = build_plan(sess); fmt = fmt if fmt in ("code", "document") else ("document" if plan == "document" else "code")
     lvl = (ws.details or {}).get("level") or ws.difficulty; why = ((ws.research or {}).get("assessment") or {}).get("why", "") if isinstance(ws.research, dict) else ""
     if fmt == "code":
         spec = ('ONE small function that a competent person at this level can write in 3 to 5 minutes: a solution of about 5 to 12 lines, no trick, no algorithm puzzle, no data-structure theory, nothing that needs a library. '
@@ -508,6 +508,12 @@ def close_text(text, lang="English", reason="finished"):
     if reason == "unprofessional": return kept if len(kept.split()) >= 8 else _CONDUCT_END
     return kept if len(kept.split()) >= 6 else _FAREWELL.get(lang, _FAREWELL["English"])
 
+def _stage_mark(sess, si, launched=None):
+    """Remembers which assessment stage the interview has reached (and that a stage's hands-on task was set). Reads the record fresh, so nothing else written to it is lost."""
+    a = dict(sess.assessment or {}); a["stage_i"] = si
+    if launched: a["launched"] = list(a.get("launched") or []) + [launched]
+    sess.assessment = a; sess.save(update_fields=["assessment"])
+
 def next_turn(sess, elapsed):
     """Returns (turn, interview_over, is_intro). Intro turns need no candidate answer before the next interviewer speaks."""
     ws = sess.workspace; panel = session_panel(sess); turns = list(sess.turns.order_by("id"))
@@ -534,6 +540,9 @@ Return JSON only: {{"text": str}}"""
         t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=strip_org(polish(d.get("text", "")), ws)[:700], topic="introductions", offset=int(elapsed))
         return t, False, not last
     plan = build_plan(sess); declined = False
+    stages = assessments.ensure(sess); stage, si = assessments.current(sess, elapsed)   # the assessment stage this moment of the interview belongs to
+    first_turn = bool(stages) and (sess.assessment or {}).get("stage_i", -1) != si
+    if stages: plan = None   # staged interviews decide hands-on tasks by stage; the old one-off "optional exercise" question is not used
     if plan == "asked":   # the candidate was asked whether they want a short coding exercise: their next words are the answer (anything but a clear yes means no)
         lc = next((t for t in reversed(turns) if t.role == "candidate"), None)
         if lc and lc.id > int((sess.assessment or {}).get("build_ask_turn", 0)):
@@ -547,6 +556,15 @@ Return JSON only: {{"text": str}}"""
         t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=msg, topic="optional coding exercise", offset=int(elapsed))
         a = dict(sess.assessment or {}); a["build_choice"] = "asked"; a["build_ask_turn"] = t.id; sess.assessment = a; sess.save(update_fields=["assessment"]); t.grounded = None
         return t, False, False
+    if stage and stage["mode"] == "build" and not closing and f"b{si}" not in ((sess.assessment or {}).get("launched") or []):
+        _stage_mark(sess, si, f"b{si}")
+        try: ch = make_challenge(sess, stage["build"])
+        except ai.AIError: ch = None
+        if ch and ch["brief"]:
+            sp = next((i for i in panel if "technical" in i.focus_list()), panel[0]); sess.challenge = ch; sess.save(update_fields=["challenge"])
+            t = Turn.objects.create(session=sess, speaker=sp, role="interviewer", text=ch["spoken"], topic="build task", offset=int(elapsed)); t.grounded = None; t.challenge = ch
+            return t, False, False
+    if stages and (sess.assessment or {}).get("stage_i", -1) != si: _stage_mark(sess, si)
     if not closing and not sess.challenge and plan in ("code", "document") and len(asked) >= len(panel) + 3 and remaining > 540:
         try: ch = make_challenge(sess)
         except ai.AIError: ch = None
@@ -572,6 +590,7 @@ Return JSON only: {{"text": str}}"""
     if cur: cur["tries"] = sum(1 for t in asked if t.topic == cur["area"][:120])   # questions already spent on this area
     must_advance = bool(cur) and (cur.get("tries", 0) >= MAX_TRIES or nonans)
     nxt = next((a for a in agenda if a is not cur and not a.get("done")), None)
+    stage_block = (assessments.directive(stage, first_turn, f"b{si}" in ((sess.assessment or {}).get("launched") or [])) + "\n") if stage and not closing else ""
     if closing: phase = "CLOSING: the time is up. Close the meeting the way a real interview ends, in 2 to 4 short sentences: a brief remark on the conversation, thank the candidate (speak for the whole panel if there is more than one of you), say what happens next in this process, and say goodbye. Do NOT ask any question of any kind, not even 'do you have any questions': the meeting ends as soon as you finish speaking. Set end_reason=\"finished\"."
     elif unclear: phase = "UNCLEAR ANSWER. The last transcript is too thin to be an answer."
     elif must_advance: phase = "MOVE ON: the current area has had its attempts or the candidate said they do not know or do not have it. Treat that as a finding. Take the NEXT agenda item with its owner."
@@ -598,7 +617,7 @@ ROLE LENS: {role_lens(ws)}
 PANEL:\n{people}
 INTERVIEW TYPE GUIDE (follow this style of questioning): {kinds.profile(ws.kind)['guide']}
 DIFFICULTY (set by the system): {ws.difficulty}. MODE: {MODES.get(sess.mode, MODES['normal'])}
-The candidate prefers a {style} interviewer. Never be abusive or humiliating. Conduct the whole interview in {lang}.
+{stage_block}The candidate prefers a {style} interviewer. Never be abusive or humiliating. Conduct the whole interview in {lang}.
 Time remaining: {int(remaining)}s of {ws.duration*60}s. Topics already covered: {sess.covered[-10:]}.
 CONVERSATION:\n{convo}
 {heard_rule}
