@@ -61,3 +61,11 @@ New event kinds, all going through the existing engine (`env-core.js`, mirrored 
 - `vision-extra.js` loads MediaPipe Tasks Vision 0.10.14 and the two models from jsDelivr and Google storage in the candidate's browser. Self-host with `window.RW_VISION = { lib, wasm, hand, object }`. If they cannot load, the panel says "Not available here" and everything else runs as before.
 - The room awareness panel gained rows for hands, phone/other screens, this page and screen sharing, and a "Share my screen" button.
 - Tests: `tests/js/gesture.test.js` (synthetic landmark fixtures), `tests/js/env.test.js` (engine rules), `tests/test_environment.py`.
+
+# Animated entry into the interview + true light/dark live room (Dec 2026)
+- New entry sequence (`core/static/js/room-entry.js`, `css/room-entry.css`): check camera and microphone, face scan, tick what you want, enter. It sits over the original lobby (`#setup`), which stays as the source of truth: the sequence drives `checkDevices()`, `Vis.detect()`, the original checkboxes and `begin()`. If it cannot start, the original lobby shows.
+- Face scan uses the real in-browser detector: brackets follow the face, a ring fills on each reading, three live checks (found, centred, light). No face found after 15 s offers Try again or Skip; skipping turns face tracking off.
+- Step 3 cards are bound to the real checkboxes, with "Recommended" and "Keep it private" presets and the full notices one tap away.
+- On Enter the panel "joins" one by one, the gate lifts, then the existing 3-2-1 countdown runs.
+- Live room: `studio-room.css` forced navy in both themes. It now has two token sets, Daylight (light) and Night studio (dark). A colour-mode button was added to the live top bar and works mid-interview without reloading.
+- All motion is off under `prefers-reduced-motion`.

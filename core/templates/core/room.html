@@ -1,8 +1,8 @@
 {% extends 'core/app_base.html' %}{% load static %}{% block title %}Interview room: ReadyWise{% endblock %}{% block shellcls %}focus{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'css/room.css' %}"><link rel="stylesheet" href="{% static 'css/room-glass.css' %}"><script src="{% static 'js/intro.js' %}"></script><script src="{% static 'js/voice.js' %}"></script><script src="{% static 'js/bench.js' %}"></script><link rel="stylesheet" href="{% static 'css/env.css' %}"><link rel="stylesheet" href="{% static 'css/studio-room.css' %}"><script src="{% static 'js/env-audio.js' %}"></script><script src="{% static 'js/env-core.js' %}"></script><script src="{% static 'js/gesture-core.js' %}"></script><script src="{% static 'js/vision-extra.js' %}"></script><script src="{% static 'vendor/faceapi/face-api.js' %}" defer></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/room.css' %}"><link rel="stylesheet" href="{% static 'css/room-glass.css' %}"><script src="{% static 'js/intro.js' %}"></script><script src="{% static 'js/voice.js' %}"></script><script src="{% static 'js/bench.js' %}"></script><link rel="stylesheet" href="{% static 'css/env.css' %}"><link rel="stylesheet" href="{% static 'css/studio-room.css' %}"><link rel="stylesheet" href="{% static 'css/room-entry.css' %}"><script src="{% static 'js/env-audio.js' %}"></script><script src="{% static 'js/env-core.js' %}"></script><script src="{% static 'js/gesture-core.js' %}"></script><script src="{% static 'js/vision-extra.js' %}"></script><script src="{% static 'vendor/faceapi/face-api.js' %}" defer></script>{% endblock %}
 {% block actions %}<a class="btn sm ico-m" href="{% url 'ws' ws.pk %}" aria-label="Leave room" title="Leave room"><i data-lucide="log-out" width="14"></i><span class="bl">Leave room</span></a>{% endblock %}
 {% block content %}
-<div class="rm" id="rm">
+<div class="rm" id="rm" data-leave="{% url 'ws' ws.pk %}">
 
 <section id="setup" class="rm-setup" aria-labelledby="setup-h">
   <div>
@@ -42,7 +42,7 @@
   <header class="rm-top">
     <span class="t">{{ ws.title }}</span>
     <div class="rm-prog"><div class="lbl"><span id="qlabel">Introductions</span><span id="limitbox"></span></div><div class="bar"><i id="pbar"></i></div></div>
-    <button type="button" class="env-pill ok" id="envbtn" hidden aria-expanded="false" aria-controls="envpanel"><i class="d" aria-hidden="true"></i><span id="env-sum">Room: normal</span></button><span class="rm-clock" id="clock">00:00</span>
+    <button type="button" class="env-pill ok" id="envbtn" hidden aria-expanded="false" aria-controls="envpanel"><i class="d" aria-hidden="true"></i><span id="env-sum">Room: normal</span></button><span class="rm-clock" id="clock">00:00</span><button type="button" class="rm-btn rm-theme" id="rm-theme" aria-label="Switch colour mode" title="Switch colour mode"><span class="sun"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="moon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
   </header>
   <div class="env-panel" id="envpanel" hidden role="region" aria-label="Room awareness">
     <div class="env-head"><b>Room awareness</b><button type="button" id="env-close" aria-label="Close room awareness"><i data-lucide="x" width="16"></i></button></div>
@@ -91,5 +91,5 @@
 <script>
 const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},STAGES={{ stages_json|safe }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}",WSID={{ ws.pk }};
 </script>
-<script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script><script src="{% static 'js/env.js' %}"></script>
+<script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script><script src="{% static 'js/env.js' %}"></script><script src="{% static 'js/room-entry.js' %}"></script>
 {% endblock %}
