@@ -61,7 +61,8 @@ const allOk = x.e.events.every(v => C.KINDS[v.kind] && ["visual", "audio", "comb
 
 /* ---------- telling the interviewer ---------- */
 function notes(sec, f) { const g = new C.NoteGate(), out = [], e = new C.Engine({ onEvent: (ev, ph) => { for (const n of g.onEvent(ev, ph, ev.start + (ph === "instant" ? 0 : 0))) out.push([e.t, n]) } }); for (let t = 0; t < sec; t++) { const o = f(t) || {}; e.feed({ t, cam: o.cam === undefined ? cam() : o.cam, aud: o.aud === undefined ? aud() : o.aud }); for (const n of g.tick(e, t)) out.push([t, n]) } return out; }
-let n = notes(100, t => ({ cam: cam({ faces: t >= 30 && t < 60 ? 2 : 1 }) })); ok(n.length === 0, "another person walking into view tells the interviewer nothing");
+let n = notes(100, t => ({ cam: cam({ faces: t >= 30 && t < 38 ? 2 : 1 }) })); ok(n.length === 0, "someone walking briefly through the picture tells the interviewer nothing");
+n = notes(100, t => ({ cam: cam({ faces: t >= 30 && t < 70 ? 2 : 1 }) })); ok(n.length === 1 && /comfortable continuing/.test(n[0][1]) && !/cheat|suspicious|dishonest/i.test(n[0][1]), "another person present for a while gives ONE neutral check-in note, never an accusation");
 n = notes(100, t => ({ cam: cam({ away: t >= 30 && t < 70 }) })); ok(n.length === 0, "looking away tells the interviewer nothing");
 n = notes(100, t => ({ aud: aud({ transients: t === 30 ? [{ kind: "door", conf: .5 }] : [] }) })); ok(n.length === 0, "a door closing tells the interviewer nothing");
 n = notes(100, t => ({ aud: aud({ noiseLevel: t >= 30 ? 90 : 20 }) })); ok(n.length >= 1 && /move somewhere quieter/.test(n[0][1]), "loud noise gives the interviewer the polite hearing-difficulty wording");

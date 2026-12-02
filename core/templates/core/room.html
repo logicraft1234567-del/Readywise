@@ -1,5 +1,5 @@
 {% extends 'core/app_base.html' %}{% load static %}{% block title %}Interview room: ReadyWise{% endblock %}{% block shellcls %}focus{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'css/room.css' %}"><link rel="stylesheet" href="{% static 'css/room-glass.css' %}"><script src="{% static 'js/intro.js' %}"></script><script src="{% static 'js/voice.js' %}"></script><script src="{% static 'js/bench.js' %}"></script><link rel="stylesheet" href="{% static 'css/env.css' %}"><link rel="stylesheet" href="{% static 'css/studio-room.css' %}"><script src="{% static 'js/env-audio.js' %}"></script><script src="{% static 'js/env-core.js' %}"></script><script src="{% static 'vendor/faceapi/face-api.js' %}" defer></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/room.css' %}"><link rel="stylesheet" href="{% static 'css/room-glass.css' %}"><script src="{% static 'js/intro.js' %}"></script><script src="{% static 'js/voice.js' %}"></script><script src="{% static 'js/bench.js' %}"></script><link rel="stylesheet" href="{% static 'css/env.css' %}"><link rel="stylesheet" href="{% static 'css/studio-room.css' %}"><script src="{% static 'js/env-audio.js' %}"></script><script src="{% static 'js/env-core.js' %}"></script><script src="{% static 'js/gesture-core.js' %}"></script><script src="{% static 'js/vision-extra.js' %}"></script><script src="{% static 'vendor/faceapi/face-api.js' %}" defer></script>{% endblock %}
 {% block actions %}<a class="btn sm ico-m" href="{% url 'ws' ws.pk %}" aria-label="Leave room" title="Leave room"><i data-lucide="log-out" width="14"></i><span class="bl">Leave room</span></a>{% endblock %}
 {% block content %}
 <div class="rm" id="rm">
@@ -54,9 +54,13 @@
       <div class="env-row na" id="er-sound"><span>Sound</span><b>Measuring…</b></div>
       <div class="env-row na" id="er-cam"><span>Camera quality</span><b>Measuring…</b></div>
       <div class="env-row na" id="er-head"><span>Head position</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-hands"><span>Hands</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-dev"><span>Phone or other screen in view</span><b>Measuring…</b></div>
+      <div class="env-row na" id="er-page"><span>This page</span><b>In view</b></div>
+      <div class="env-row na" id="er-share"><span>Screen sharing (optional)</span><b>Off</b></div>
     </div>
     <h3>Events</h3><ul class="env-events" id="env-events"><li class="none">No events</li></ul>
-    <div class="env-foot"><small id="env-status" role="status">Analysed on this device.</small><button type="button" id="env-toggle" class="rm-btn">Turn monitoring off</button></div>
+    <div class="env-foot"><small id="env-status" role="status">Analysed on this device.</small><button type="button" id="env-share" class="rm-btn">Share my screen</button><button type="button" id="env-toggle" class="rm-btn">Turn monitoring off</button></div>
   </div>
   <div class="rm-stagecol">
     <div class="rm-arena">

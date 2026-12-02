@@ -115,6 +115,7 @@ const Env = (() => {
       if (prevBox && Date.now() - prevBox.t < 2500) o.motion = Math.hypot(cx - prevBox.cx, cy - prevBox.cy) + Math.abs(s - prevBox.s) * .5; prevBox = { cx, cy, s, t: Date.now() };
     } else prevBox = null;
     try { o.bgMotion = motionDiff(v, L.present && b ? { x: b.x, y: b.y, w: b.w, h: b.h, W, H } : null); } catch (e) { }
+    const X = typeof VisionExtra !== "undefined" ? VisionExtra.read() : null; if (X) { o.hands = X.hands; o.phone = X.phone; o.device = X.device; }   // hands and objects, when that model is running
     return o;
   }
 
@@ -152,6 +153,23 @@ const Env = (() => {
   const LABELS = { music: "Music", tv_radio: "Television or radio", traffic: "Traffic", construction: "Machinery", typing: "Typing", steady_noise: "Constant hum" };
   const E = id => document.getElementById(id);
   function setRow(key, state, text, extra) { const r = E("er-" + key); if (!r) return; r.className = "env-row " + state; r.querySelector("b").textContent = text; const m = r.querySelector("i.m"); if (m) m.style.width = (extra == null ? 0 : extra) + "%"; }
+  const GLAB = { raised_hand: "Raised hand", open_palm: "Open palm", pointing: "Pointing", thumbs_up: "Thumbs up", thumbs_down: "Thumbs down", closed_fist: "Closed fist", middle_finger: "Hand gesture" };
+  function drawExtra(isPaused, c, has) {   // the rows for hands, phones and other screens, this page, and screen sharing
+    const vx = typeof VisionExtra !== "undefined" ? VisionExtra : null, st = vx ? vx.state : "off";
+    if (isPaused) { ["hands", "dev", "page", "share"].forEach(k => setRow(k, "na", "Off")); }
+    else {
+      if (!c || c.lost) { setRow("hands", "na", "Not available"); setRow("dev", "na", "Not available"); }
+      else if (st === "loading") { setRow("hands", "na", "Loading model…"); setRow("dev", "na", "Loading model…"); }
+      else if (st !== "ready") { setRow("hands", "na", "Not available here"); setRow("dev", "na", "Not available here"); }
+      else {
+        const r = vx.read(), g = r && r.hands && r.hands[0]; setRow("hands", "ok", g ? GLAB[g.g] || "Visible" : r && r.hands && r.hands.length ? "In view" : "None in view");
+        const ph = has("phone_visible"), dv = has("other_device_visible"); setRow("dev", ph || dv ? "warn" : "ok", ph ? "Phone seen" : dv ? "Screen or laptop seen" : "None seen");
+      }
+      setRow("page", document.hidden ? "warn" : document.hasFocus() ? "ok" : "warn", document.hidden ? "Not in view" : document.hasFocus() ? "In view" : "Not the active window");
+      setRow("share", sharing ? "ok" : "na", sharing ? "Sharing" : "Off");
+    }
+    const b = E("env-share"); if (b) { b.textContent = sharing ? "Stop sharing" : "Share my screen"; b.hidden = isPaused; }
+  }
   function draw() {
     if (!api.on || !E("envpanel")) return; const a = readings.aud, c = readings.cam, open = eng ? eng.openEvents() : [], has = k => open.some(e => e.kind === k), worst = open.reduce((w, e) => Math.max(w, C.SEV[e.severity]), 0);
     if (paused) { setRow("vis", "na", "Monitoring is off"); ["ppl", "noise", "voice", "sound", "cam", "head"].forEach(k => setRow(k, "na", "Off")); }
@@ -173,6 +191,7 @@ const Env = (() => {
         setRow("sound", has("mic_interference") ? "bad" : best ? "warn" : "ok", has("mic_interference") ? "Interference" : best ? LABELS[best] : a.candidateSpeaking ? "Your voice" : "Quiet");
       }
     }
+    drawExtra(paused, c, has);
     const dot = E("envbtn"); dot.className = "env-pill " + (paused ? "na" : worst === 2 ? "bad" : worst === 1 ? "warn" : "ok");
     E("env-sum").textContent = paused ? "Room: monitoring off" : worst === 2 ? "Room: needs attention" : worst === 1 ? "Room: check" : "Room: normal";
     const ul = E("env-events"); if (ul) {
@@ -188,6 +207,11 @@ const Env = (() => {
     on(b, "click", () => { const o = p.hidden; p.hidden = !o; b.setAttribute("aria-expanded", String(o)); });
     on(E("env-close"), "click", () => { p.hidden = true; b.setAttribute("aria-expanded", "false"); });
     on(E("env-toggle"), "click", () => api.setPaused(!paused));
+    on(E("env-share"), "click", async () => {
+      if (sharing) { api.stopShare(); return; }
+      const r = await api.shareScreen(), msg = { cancelled: "Screen sharing was cancelled. Nothing was shared.", unsupported: "This browser cannot share a screen.", failed: "Screen sharing could not start.", "not-ready": "Room awareness is not running." }[r.why];
+      if (!r.ok && msg && typeof toast === "function") toast(msg); draw();
+    });
     on(document, "keydown", e => { if (e.key === "Escape" && !p.hidden) { p.hidden = true; b.setAttribute("aria-expanded", "false"); } });
   }
 
@@ -202,11 +226,38 @@ const Env = (() => {
         const vt = stream.getVideoTracks()[0]; on(vt, "ended", () => { lost.cam = true; }); on(vt, "mute", () => { lost.cam = true; }); on(vt, "unmute", () => { lost.cam = false; });
         if (typeof Vis !== "undefined" && !Vis.run) { Vis.envOnly = true; startedVis = true; Vis.start($("me")); }   // face tracking was off: it runs for this feature only and its eye-contact numbers are not kept
       }
+      bindAttention();
       let audio = false; try { audio = await startAudio(); } catch (e) { audio = false; }
       if (!audio) { try { if (ctx) ctx.close(); } catch (e) { } ctx = null; an = null; }
       ready = true; api.active = true; timers.push(setInterval(safe(tick), 1000)); setTimeout(() => { if (api.active && audio) loadMl().catch(() => { mlState = "unavailable"; }); }, 3000);
+      setTimeout(() => { if (api.active && typeof VisionExtra !== "undefined" && stream && stream.getVideoTracks().length) VisionExtra.start($("me")); }, 5000);
       draw(); return true;
     } catch (e) { console.warn("[env] could not start", e); api.stop(); return false; }
+  };
+  /* ---------- browser attention: the page being hidden, the window losing focus, optional screen sharing ----------
+     The browser only says THAT the page was hidden or unfocused, and for how long. It cannot say which tab or program was opened, and this code does not pretend to. */
+  let sharing = null, hiddenInBlur = false;
+  function bindAttention() {
+    const t = () => now();
+    const vis = () => { if (!eng) return; if (document.hidden) { hiddenInBlur = true; eng.attentionStart("tab_hidden", t()); } else { eng.attentionEnd("tab_hidden", t(), 1.5); } };
+    const blur = () => { if (eng && !document.hidden) { hiddenInBlur = false; eng.attentionStart("window_blurred", t()); } };
+    const focus = () => { if (!eng) return; if (eng.attentionOpen("window_blurred")) { if (hiddenInBlur) eng.attentionEnd("window_blurred", t(), 1e9); else eng.attentionEnd("window_blurred", t(), 3); } };
+    on(document, "visibilitychange", safe(vis)); on(window, "blur", safe(blur)); on(window, "focus", safe(focus));
+    if (document.hidden) eng.attentionStart("tab_hidden", t());
+  }
+  api.sharing = () => !!sharing;
+  api.shareScreen = async function () {   // only ever called from the candidate pressing a button; the browser then asks them to choose what to share
+    if (sharing || !api.active) return { ok: false, why: "not-ready" };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return { ok: false, why: "unsupported" };
+    let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }); } catch (e) { return { ok: false, why: e && e.name === "NotAllowedError" ? "cancelled" : "failed" }; }
+    sharing = s; eng.attentionStart("screen_shared", now()); const tr = s.getVideoTracks()[0];
+    // the shared picture is NOT analysed, recorded or uploaded: ReadyWise only notes that sharing was on, and for how long
+    if (tr) tr.addEventListener("ended", () => api.stopShare(true));
+    draw(); return { ok: true };
+  };
+  api.stopShare = function (ended) {
+    if (!sharing) return; try { sharing.getTracks().forEach(x => x.stop()); } catch (e) { } sharing = null;
+    if (eng) eng.attentionEnd("screen_shared", now(), 0); draw(); if (ended && typeof toast === "function") toast("Screen sharing ended");
   };
   api.setPaused = function (p) {
     if (!api.active) return; paused = !!p; const t = now();
@@ -220,6 +271,7 @@ const Env = (() => {
   };
   api.stop = function () {
     ready = false; api.active = false; timers.forEach(clearInterval); timers = [];
+    try { if (sharing) { sharing.getTracks().forEach(x => x.stop()); sharing = null; } } catch (e) { } try { if (typeof VisionExtra !== "undefined") VisionExtra.stop(); } catch (e) { }
     try { if (node) { node.port.onmessage = null; node.disconnect(); } if (src) src.disconnect(); if (sink) sink.disconnect(); if (ctx) ctx.close(); } catch (e) { }
     node = src = sink = ctx = an = null; if (ownStream) { ownStream.getTracks().forEach(t => t.stop()); ownStream = null; }
     try { if (ml && ml.close) ml.close(); } catch (e) { } ml = null; mlRing = [];

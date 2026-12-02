@@ -40,7 +40,20 @@ KINDS = {
     "mic_interference": ("Microphone interference", "audio", "major"),
     "mic_lost": ("Microphone disconnected", "audio", "major"),
     "people_and_voices": ("Another person present and voices heard", "combined", "minor"),
+    "tab_hidden": ("Interview page was not in view", "browser", "info"),
+    "window_blurred": ("Interview window lost focus", "browser", "info"),
+    "screen_shared": ("Screen was shared", "browser", "info"),
+    "phone_visible": ("A phone was visible", "visual", "info"),
+    "other_device_visible": ("Another screen or laptop was visible", "visual", "info"),
+    "gesture_raised_hand": ("Raised hand", "visual", "info"),
+    "gesture_open_palm": ("Open palm", "visual", "info"),
+    "gesture_pointing": ("Pointing", "visual", "info"),
+    "gesture_thumbs_up": ("Thumbs up", "visual", "info"),
+    "gesture_thumbs_down": ("Thumbs down", "visual", "info"),
+    "gesture_closed_fist": ("Closed fist", "visual", "info"),
+    "gesture_middle_finger": ("Middle-finger gesture", "visual", "info"),
 }
+GESTURE_KINDS = tuple(k for k in KINDS if k.startswith("gesture_"))
 SEVERITIES = ("info", "minor", "major")
 INSTANT = {"person_entered", "person_left", "repeated_interruptions", "posture_change", "door", "sudden_noise"}
 META_KEYS = {"count": (0, 20), "max": (0, 20), "n": (0, 50), "peak": (0, 100), "merged": (0, 50), "bright": (0, 1)}
@@ -53,12 +66,16 @@ LIMITS = [
     "Other people are counted from faces the camera can see. Someone out of view, or facing away, is not counted.",
     "A television, a radio and people talking in another room can sound alike. Several voices are estimated from pitch patterns and are only a hint.",
     "Looking away has many ordinary causes (reading notes, thinking, a second screen). It is shown for context and is never treated as misconduct.",
+    "A phone is only seen if it is in the camera's view; the browser cannot see what happens on a phone, or anywhere outside the camera picture.",
+    "The browser can say that the interview page was hidden or that the window lost focus, and for how long. It cannot say which other page or program was open.",
+    "Hand gestures are recognised from the shape of a hand in the camera picture. A gesture is recorded as an observation; it is never read as a sign of meaning, honesty or attitude.",
+    "If the candidate chose to share their screen, ReadyWise only records that sharing was on and for how long. The shared picture is not analysed, recorded or uploaded.",
     "These observations are kept separate from, and never change, any interview score.",
 ]
 
 RULES = """ROOM CONDITIONS (how to use what the candidate's device reports about the room):
 - Private messages starting with ROOM CONDITIONS NOTE may arrive. They are estimates from the candidate's own device, not facts about people. Never mention cameras, microphones, sensors or detection, and never read a note out.
-- Another person in the room, the candidate glancing away, a door or a passing noise are normal and are NOT misconduct. Never suggest otherwise, never ask who is there, never accuse, never comment on the candidate's surroundings unless a note tells you to say something.
+- Another person in the room, a phone, the candidate glancing away, leaving the page for a moment, a gesture, a door or a passing noise are observations, NOT misconduct and not evidence of anything. Never suggest otherwise, never ask who someone is, never accuse, never comment on the candidate's surroundings unless a note tells you to say something. When a note does tell you to ask something, ask it once, neutrally, in your own words, then carry on with the interview.
 - If a note says the audio is hard to hear, say once, politely, in your own words: I am having some difficulty hearing you clearly. Could you please move somewhere quieter or reduce the background noise? Then continue.
 - If the candidate is out of view, do not say they left and do not guess why. At most once, calmly ask them to check their camera.
 - Background voices are not the candidate. Respond only to what the candidate says to you. If you cannot tell who spoke, ask them to repeat.
@@ -96,7 +113,15 @@ def describe(kind, start, end, meta):
     """The sentence shown to the candidate. Built here from validated facts only."""
     dur = "" if end is None else " for about " + fmt_dur(end - start)
     m = meta or {}
+    if kind in GESTURE_KINDS:
+        sustained = end is not None and (end - start) >= 2.5
+        return f"A {KINDS[kind][0].lower()} was observed on camera{dur} ({'sustained' if sustained else 'brief'}). It is recorded as an observation only and says nothing about the interview."
     t = {
+        "tab_hidden": f"The interview page was not in view{dur}. The browser cannot say which other page or program was open.",
+        "window_blurred": f"The interview window was not the active window{dur}. The browser cannot say what was in front of it.",
+        "screen_shared": f"The candidate chose to share their screen{dur}.",
+        "phone_visible": f"An object that looks like a mobile phone was visible to the camera{dur}. A phone out of the camera view cannot be seen.",
+        "other_device_visible": f"Another screen or laptop appeared to be visible to the camera{dur}.",
         "candidate_absent": f"The candidate was not visible on camera{dur}.",
         "camera_obstructed": f"The camera picture was almost black and uniform, as if the camera was covered or blocked{dur}.",
         "camera_lost": f"The camera stopped sending video{dur}.",
@@ -215,6 +240,17 @@ def ingest(session, d):
 
 
 # ---------------------------------------------------------------- for the interviewer (standard, non-live interview)
+# observations that are "info" on their own but worth one neutral note once they have lasted long enough: kind -> (shortest length in seconds, what the interviewer is told)
+NOTABLE = {
+    "multiple_faces": (12, "Another person has been visible in the camera view. This is not a violation. At a natural pause you may ask once, neutrally and in your own words, whether the candidate is comfortable continuing in these circumstances. Do not ask who the person is."),
+    "phone_visible": (4, "An object that looks like a mobile phone is visible. It is only an observation. At a natural pause you may ask once, neutrally, whether there is something related to the interview they need to look at. Never accuse and never assume."),
+    "tab_hidden": (10, "The candidate's interview page was inactive for a while. Do not accuse and do not assume why. If it happened mid-answer, invite them to continue where they left off."),
+    "window_blurred": (20, "The candidate's interview window was not the active window for a while. Do not accuse and do not assume why. Invite them to continue if they were mid-answer."),
+    "gesture_raised_hand": (0, "The candidate raised a hand. They may want to speak or ask something: pause briefly and invite them to go ahead."),
+    "gesture_middle_finger": (0, "The candidate was seen making a gesture that is commonly considered rude. It may be accidental or not meant for the panel. Do not react emotionally and do not accuse. Carry on professionally; if it is repeated or clearly meant for the panel you may say once, calmly, that you would like to keep the conversation professional."),
+}
+
+
 def context_for(session):
     """Text added to the next question's prompt: recent, relevant room conditions plus the rules for using them. Empty when there is nothing worth saying."""
     summ = EnvSummary.objects.filter(session=session).only("series", "status", "consent").first()
@@ -223,14 +259,22 @@ def context_for(session):
     now = (summ.series or {}).get("t") or 0
     evs = [e for e in EnvEvent.objects.filter(session=session, severity__in=("minor", "major")).order_by("-start_s")[:12]
            if e.end_s is None or e.end_s >= now - 90]
-    if not evs:
+    notable = [e for e in EnvEvent.objects.filter(session=session, kind__in=list(NOTABLE)).order_by("-start_s")[:10]
+               if (e.end_s is None or e.end_s >= now - 60) and ((e.end_s if e.end_s is not None else now) - e.start_s) >= NOTABLE[e.kind][0]]
+    seen, guide = set(), []
+    for e in notable:
+        if e.kind not in seen:
+            seen.add(e.kind); guide.append("- " + NOTABLE[e.kind][1])
+    if not evs and not guide:
         return ""
     lines = []
     for e in evs[:5]:
         lines.append(f"- {KINDS[e.kind][0]} from {fmt_t(e.start_s)} ({'still going on' if e.end_s is None else 'ended ' + fmt_t(e.end_s)}), confidence {int(e.confidence * 100)}%.")
     audio_bad = any(e.kind in ("loud_background_noise", "mic_interference", "background_voices", "music", "tv_radio", "construction") for e in evs)
     extra = " Audio may be unclear, so the transcript of the last answer may contain mistakes: if something does not make sense, ask them to repeat it instead of treating it as a weak answer." if audio_bad else ""
-    return "\n" + RULES + "\nCurrent room conditions (private):\n" + "\n".join(lines) + extra + "\n"
+    block = ("\nCurrent room conditions (private):\n" + "\n".join(lines) + extra + "\n") if lines else ""
+    block += ("\nOne-time observations you may act on (private, neutral, never an accusation):\n" + "\n".join(guide) + "\n") if guide else ""
+    return "\n" + RULES + block
 
 
 # ---------------------------------------------------------------- the end of the interview

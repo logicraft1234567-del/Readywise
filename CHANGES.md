@@ -34,3 +34,15 @@ An interview is now a sequence of stages chosen by interview type and fitted to 
 - Live voice room: `live.instruction` lists the parts; `POST /room/<pk>/live/stage/` announces each new part once and sets a task stage's task. The old single optional coding exercise still applies to one-part interviews.
 - The lobby shows the parts and their minutes; the report lists which parts ran.
 - Tests: `tests/test_assessments.py`, plus staged cases in `tests/test_live.py` and `tests/test_room_live.py`.
+
+## Room awareness, part two: attention, screen sharing, hands, phones
+
+New event kinds, all going through the existing engine (`env-core.js`, mirrored in `services/environment.py`) so they get the same debouncing, privacy rules, report section and scoring isolation:
+- Browser attention: `tab_hidden`, `window_blurred` (timestamps come from the page's own events, so a hidden tab is measured exactly), and optional `screen_shared`. The shared picture is never analysed, recorded or uploaded; only that sharing was on, and for how long.
+- Camera objects: `phone_visible`, `other_device_visible` (MediaPipe Object Detector, EfficientDet-Lite0: cell phone, laptop, tv).
+- Hand gestures: raised hand, open palm, pointing, thumbs up, thumbs down, closed fist, middle finger (MediaPipe Hand Landmarker plus `gesture-core.js`, a landmark-geometry classifier tested in Node).
+- A reading must persist for seconds before it becomes an event, so single noisy detections never do. The interviewer gets at most one neutral note at a time, 15 seconds apart (major events excepted).
+- Interviewer notes (live voice and standard flow): sustained second person or phone = one neutral check-in question; tab/window away for 10+ s = invite to continue; raised hand = invite to speak; middle finger = observation that may be accidental, no interpretation. Nothing here is ever an accusation, and none of it reaches scoring.
+- `vision-extra.js` loads MediaPipe Tasks Vision 0.10.14 and the two models from jsDelivr and Google storage in the candidate's browser. Self-host with `window.RW_VISION = { lib, wasm, hand, object }`. If they cannot load, the panel says "Not available here" and everything else runs as before.
+- The room awareness panel gained rows for hands, phone/other screens, this page and screen sharing, and a "Share my screen" button.
+- Tests: `tests/js/gesture.test.js` (synthetic landmark fixtures), `tests/js/env.test.js` (engine rules), `tests/test_environment.py`.

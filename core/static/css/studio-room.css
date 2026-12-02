@@ -173,3 +173,8 @@ html body .rm .rm-stg-n{font-family:var(--display);font-weight:300;font-size:1.5
 html body .rm .rm-stages b{font-weight:600;color:var(--ink);display:block}
 html body .rm .rm-stages small{color:var(--mut);font-size:.82rem;display:block;line-height:1.4}
 html body .rm .rm-stages em{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums;font-size:.85rem;white-space:nowrap}
+
+/* room awareness panel footer: the status line, the share button and the monitoring switch wrap instead of crowding */
+html body .env-foot{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+html body .env-foot small{flex:1 1 100%}
+html body .env-foot .rm-btn{flex:1 1 auto;padding:.55rem .8rem;font-size:.86rem}

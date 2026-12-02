@@ -92,3 +92,58 @@ def test_a_failure_in_the_environment_totals_never_stops_the_interview_finishing
     c = client_in; ws, s = _session(c); monkeypatch.setattr(jobs, "dispatch", lambda *a, **k: None)
     monkeypatch.setattr(env, "finalize", lambda sess: (_ for _ in ()).throw(RuntimeError("boom")))
     assert post_json(c, f"/room/{s.pk}/finish/", {"frames": []}).status_code == 200
+
+
+# ---------------------------------------------------------------- tab, focus, screen share, phone, other screens, hand gestures
+def test_new_events_are_stored_described_by_the_server_and_marked_as_browser_or_camera_sourced(client_in):
+    c = client_in; ws, s = _session(c)
+    evs = [_ev("tab_hidden", "tab_hidden-300-1", 20, 32, severity="info"), _ev("phone_visible", "phone_visible-300-2", 40, 70, severity="minor"),
+           _ev("gesture_middle_finger", "gesture_middle_finger-300-3", 50, 56, severity="info"), _ev("screen_shared", "screen_shared-300-4", 5, 65, severity="info")]
+    assert _post(c, s, {"status": "recording", "t": 80, "consent": {"on": True, "vision": True}, "events": evs}).json()["ok"]
+    by = {e.kind: e for e in EnvEvent.objects.filter(session=s)}
+    assert set(by) == {"tab_hidden", "phone_visible", "gesture_middle_finger", "screen_shared"}
+    assert "not say which other page" in by["tab_hidden"].description and "12 s" in by["tab_hidden"].description
+    assert "sustained" in by["gesture_middle_finger"].description and "observation only" in by["gesture_middle_finger"].description
+    assert env.KINDS["tab_hidden"][1] == env.KINDS["screen_shared"][1] == "browser" and env.KINDS["phone_visible"][1] == "visual"
+
+
+def test_a_sustained_phone_or_second_person_gives_the_interviewer_one_neutral_note_and_never_an_accusation(client_in):
+    c = client_in; ws, s = _session(c)
+    _post(c, s, {"status": "recording", "t": 100, "consent": {"on": True, "vision": True}, "events": [
+        _ev("phone_visible", "phone_visible-300-1", 40, 70, severity="minor"), _ev("multiple_faces", "multiple_faces-300-2", 30, 60, severity="info"),
+        _ev("gesture_thumbs_up", "gesture_thumbs_up-300-3", 50, 60, severity="info")]})
+    text = env.context_for(s)
+    assert "mobile phone" in text and "comfortable continuing" in text and "thumbs" not in text.lower()
+    assert re.search(r"never accuse", text, re.I) and not re.search(r"cheat|suspicious|dishonest", text, re.I)
+
+
+def test_short_glimpses_and_ordinary_gestures_tell_the_interviewer_nothing(client_in):
+    c = client_in; ws, s = _session(c)
+    _post(c, s, {"status": "recording", "t": 100, "consent": {"on": True, "vision": True}, "events": [
+        _ev("phone_visible", "phone_visible-300-1", 40, 42, severity="info"), _ev("tab_hidden", "tab_hidden-300-2", 20, 24, severity="info"),
+        _ev("gesture_open_palm", "gesture_open_palm-300-3", 50, 58, severity="info")]})
+    assert env.context_for(s) == ""
+
+
+def test_a_middle_finger_gesture_is_passed_on_as_an_observation_with_no_interpretation(client_in):
+    c = client_in; ws, s = _session(c)
+    _post(c, s, {"status": "recording", "t": 100, "consent": {"on": True, "vision": True}, "events": [_ev("gesture_middle_finger", "gesture_middle_finger-300-1", 50, 56, severity="info")]})
+    text = env.context_for(s)
+    assert "may be accidental" in text and "do not accuse" in text.lower() and not re.search(r"hostile|disrespectful to you|insult", text, re.I)
+
+
+def test_none_of_the_new_events_can_change_a_score():
+    src = inspect.getsource(scoring)
+    assert "environment" not in src and "gesture_" not in src and "phone_visible" not in src and "tab_hidden" not in src
+
+
+def test_the_report_states_the_limits_of_browser_attention_and_phone_detection():
+    joined = " ".join(env.LIMITS)
+    assert "cannot say which other page" in joined and "out of the camera" in joined or "outside the camera picture" in joined
+    assert "never read as a sign" in joined and "not analysed, recorded or uploaded" in joined
+
+
+def test_the_room_page_ships_the_hand_and_object_modules_and_the_optional_screen_share_control(client_in):
+    c = client_in; ws, s = _session(c)
+    h = c.get(f"/room/{s.pk}/").content.decode()
+    assert "gesture-core.js" in h and "vision-extra.js" in h and 'id="env-share"' in h and "Screen sharing (optional)" in h

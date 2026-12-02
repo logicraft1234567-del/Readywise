@@ -11,6 +11,7 @@
   "use strict";
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const SEV = { info: 0, minor: 1, major: 2 };
+  const GESTURES = ["raised_hand", "open_palm", "pointing", "thumbs_up", "thumbs_down", "closed_fist", "middle_finger"];
 
   /* The catalogue. The server keeps the same list (core/services/environment.py) and refuses any kind that is not in it; tests/test_environment.py checks they match. */
   const KINDS = {
@@ -40,6 +41,18 @@
     sudden_noise:          { label: "Sudden loud noise", source: "audio", sev: "info", instant: true },
     mic_interference:      { label: "Microphone interference", source: "audio", sev: "major" },
     mic_lost:              { label: "Microphone disconnected", source: "audio", sev: "major" },
+    tab_hidden:            { label: "Interview page was not in view", source: "browser", sev: "info" },
+    window_blurred:        { label: "Interview window lost focus", source: "browser", sev: "info" },
+    screen_shared:         { label: "Screen was shared", source: "browser", sev: "info" },
+    phone_visible:         { label: "A phone was visible", source: "visual", sev: "info" },
+    other_device_visible:  { label: "Another screen or laptop was visible", source: "visual", sev: "info" },
+    gesture_raised_hand:   { label: "Raised hand", source: "visual", sev: "info" },
+    gesture_open_palm:     { label: "Open palm", source: "visual", sev: "info" },
+    gesture_pointing:      { label: "Pointing", source: "visual", sev: "info" },
+    gesture_thumbs_up:     { label: "Thumbs up", source: "visual", sev: "info" },
+    gesture_thumbs_down:   { label: "Thumbs down", source: "visual", sev: "info" },
+    gesture_closed_fist:   { label: "Closed fist", source: "visual", sev: "info" },
+    gesture_middle_finger: { label: "Middle-finger gesture", source: "visual", sev: "info" },
     people_and_voices:     { label: "Another person present and voices heard", source: "combined", sev: "minor" }
   };
 
@@ -47,7 +60,13 @@
   /* plain, non-accusing descriptions; the server writes its own from the same facts and never trusts text sent by the browser */
   function describe(ev) {
     const d = ev.end === null || ev.end === undefined ? null : Math.max(0, ev.end - ev.start), m = ev.meta || {}, dur = d === null ? "" : " for about " + fmtDur(d);
+    if (ev.kind.indexOf("gesture_") === 0) { const sus = d !== null && d >= 2.5 ? "sustained" : "brief"; return "A " + KINDS[ev.kind].label.toLowerCase() + " was observed on camera" + dur + " (" + sus + "). It is recorded as an observation only and says nothing about the interview."; }
     switch (ev.kind) {
+      case "tab_hidden": return "The interview page was not in view" + dur + ". The browser cannot say which other page or program was open.";
+      case "window_blurred": return "The interview window was not the active window" + dur + ". The browser cannot say what was in front of it.";
+      case "screen_shared": return "The candidate chose to share their screen" + dur + ".";
+      case "phone_visible": return "An object that looks like a mobile phone was visible to the camera" + dur + ". A phone out of the camera view cannot be seen.";
+      case "other_device_visible": return "Another screen or laptop appeared to be visible to the camera" + dur + ".";
       case "candidate_absent": return "The candidate was not visible on camera" + dur + ".";
       case "camera_obstructed": return "The camera picture was almost black and uniform, as if the camera was covered or blocked" + dur + ".";
       case "camera_lost": return "The camera stopped sending video" + dur + ".";
@@ -89,6 +108,8 @@
       case "people_and_voices": return dur >= 15 ? "major" : "minor";
       case "multiple_faces": return dur >= 90 ? "minor" : "info";
       case "looking_away": return "minor";   // never "major": looking away is not a violation
+      case "tab_hidden": return dur >= 30 ? "minor" : "info";
+      case "phone_visible": return dur >= 20 ? "minor" : "info";
     }
     return KINDS[ev.kind].sev;
   }
@@ -96,7 +117,7 @@
   class Engine {
     constructor(o) {
       this.o = Object.assign({ onEvent() { } }, o || {}); this.events = []; this.holds = {}; this.cool = {}; this.seq = 0; this.t = 0;
-      this.win = { away: [], bg: [], mv: [] }; this.faces = { stable: null, cand: null, n: 0, max: 0 }; this.entries = []; this.base = null; this.postureSince = null;
+      this.pend = {}; this.win = { away: [], bg: [], mv: [] }; this.faces = { stable: null, cand: null, n: 0, max: 0 }; this.entries = []; this.base = null; this.postureSince = null;
     }
     /* ----- plumbing ----- */
     _new(kind, start, conf, meta, instant) {
@@ -164,6 +185,7 @@
         }
         this.hold("multiple_faces", f.stable !== null && f.stable >= 2, .6, t, { max: f.stable || 2 }, { minOn: 3, minOff: 3, mergeGap: 15 });
       } else this.hold("multiple_faces", false, 0, t);
+      this._objects(t, ok ? c : null);
       // attention and movement: judged over a window, never from a single reading
       if (ok && c.visible) {
         const aw = this._win("away", t, c.away === true ? 1 : c.away === false ? 0 : null, 12).filter(x => x[1] !== null);
@@ -179,6 +201,26 @@
         }
       } else { this.hold("looking_away", false, 0, t); this.hold("background_movement", false, 0, t); this.hold("excessive_movement", false, 0, t); this.postureSince = null; }
     }
+    /* hands and objects: each reading is {g, conf} per hand, phone and device confidences. A gesture or object must persist before it becomes an event. */
+    _objects(t, c) {
+      const hands = c && Array.isArray(c.hands) ? c.hands : [];
+      for (const g of GESTURES) {
+        const best = hands.reduce((m, h) => h && h.g === g ? Math.max(m, +h.conf || 0) : m, 0), need = g === "middle_finger" ? .7 : .6;
+        this.hold("gesture_" + g, best >= need, best, t, null, { minOn: g === "raised_hand" ? 1.5 : 1, minOff: 1.5, mergeGap: 6 });
+      }
+      const ph = c && +c.phone || 0, dv = c && +c.device || 0;
+      this.hold("phone_visible", ph >= .5, ph, t, null, { minOn: 2, minOff: 3, mergeGap: 20 });
+      this.hold("other_device_visible", dv >= .55, dv, t, null, { minOn: 4, minOff: 4, mergeGap: 30 });
+    }
+    /* browser attention: timestamps come straight from the page's own events, so a hidden tab (whose timers the browser slows right down) is still measured exactly.
+       An occurrence is created when it ends, if it lasted at least minDur seconds. */
+    attentionStart(kind, t) { if (this.pend[kind] === undefined) this.pend[kind] = t; }
+    attentionEnd(kind, t, minDur) {
+      const t0 = this.pend[kind]; if (t0 === undefined) return null; delete this.pend[kind];
+      if (t - t0 < (minDur === undefined ? 1.5 : minDur)) return null;
+      const ev = this._new(kind, t0, 1, null, false); this.o.onEvent(ev, "open"); ev.end = +t.toFixed(1); ev.severity = severityOf(ev, ev.end); ev.desc = describe(ev); ev.dirty = true; this.o.onEvent(ev, "close"); return ev;
+    }
+    attentionOpen(kind) { return this.pend[kind] !== undefined; }
     _audio(t, a) {
       const live = !!(a && a.ok), lost = !!(a && a.lost);
       this.hold("mic_lost", lost, .95, t, null, { minOn: 1.5, minOff: 2, mergeGap: 10 });
@@ -193,7 +235,7 @@
       if (L) for (const tr of L.transients || []) { if (tr.kind === "door") this.fire("door", t, tr.conf, null, 5); else if (tr.kind === "sudden_noise") this.fire("sudden_noise", t, tr.conf, null, 10); }
     }
     /* ----- ending ----- */
-    closeAll(t) { for (const ev of this.events) if (ev.end === null) { ev.end = +Math.max(ev.start, t).toFixed(1); ev.severity = severityOf(ev, ev.end); ev.desc = describe(ev); ev.dirty = true; this.o.onEvent(ev, "close"); } }
+    closeAll(t) { for (const k of Object.keys(this.pend)) this.attentionEnd(k, t, k === "screen_shared" ? 0 : 1.5); for (const ev of this.events) if (ev.end === null) { ev.end = +Math.max(ev.start, t).toFixed(1); ev.severity = severityOf(ev, ev.end); ev.desc = describe(ev); ev.dirty = true; this.o.onEvent(ev, "close"); } }
     drain(force) { const out = []; for (const ev of this.events) if (ev.dirty) { ev.desc = describe(ev); out.push({ cid: ev.cid, kind: ev.kind, source: ev.source, severity: ev.severity, confidence: ev.confidence, start: ev.start, end: ev.end, meta: ev.meta }); ev.dirty = false; } return out; }
     openEvents() { return this.events.filter(e => e.end === null); }
   }
@@ -203,6 +245,11 @@
      A note goes out only for something that really affects the conversation, once, with a cooldown, and never as an accusation. */
   const HEAD = "ROOM CONDITIONS NOTE (private, from the candidate's own device; never mention sensors, cameras, microphones or detection to the candidate; never accuse; keep acting as the interviewer; do not acknowledge this note aloud unless it tells you to say something, and otherwise carry on exactly where you were, staying silent if you are waiting for the candidate): ";
   const NOTE = {
+    multiple_faces: ev => "Another person has been visible in the camera view for about " + Math.max(10, Math.round(ev._dur || 0)) + " seconds. This is not a violation and you must not suggest it is. At a natural pause you may ask once, neutrally and in your own words, whether the candidate is comfortable continuing in these circumstances. Do not ask who the person is and do not comment on them.",
+    phone_visible: () => "An object that looks like a mobile phone is visible in the camera view. This is only an observation: the candidate may be using it for an ordinary reason, and a phone out of view cannot be seen. At a natural pause you may ask once, neutrally, something like: I noticed a mobile device in view, is there something related to the interview you need to look at? Never accuse and never assume.",
+    other_device_visible: () => "Another screen or laptop appears to be visible in the camera view. It is only an observation and may be ordinary. Carry on; mention it only if the candidate seems to be reading from it, and then only neutrally.",
+    gesture_raised_hand: () => "The candidate has raised a hand. They may want to speak or ask something: pause briefly and invite them to go ahead.",
+    gesture_middle_finger: () => "The candidate was seen making a gesture that is commonly considered rude. It is only an observation: it may be accidental, or not meant for anyone on the panel. Do not react emotionally and do not accuse. Carry on professionally; if it is repeated or clearly meant for the panel you may say once, calmly, that you would like to keep the conversation professional.",
     candidate_absent: ev => "The candidate has been out of the camera view for about " + Math.max(10, Math.round(ev._dur || 0)) + " seconds. Do not comment on why. If they are also silent, say once, calmly: I can't see you on camera at the moment, could you check your camera? Otherwise carry on normally.",
     camera_obstructed: () => "The camera picture is blocked or covered. Say once, calmly, that you cannot see the candidate and ask them to check their camera, then carry on with the interview.",
     camera_lost: () => "The candidate's camera has stopped sending video. Say once, calmly, that you cannot see them and ask them to check their camera, then continue by voice.",
@@ -221,8 +268,13 @@
   };
   const RESOLVED = { candidate_absent: "The candidate is back in view. Carry on normally and do not comment on the absence.", camera_obstructed: "The camera is working again. Carry on normally.", camera_lost: "The camera is working again. Carry on normally.", mic_lost: "The microphone is working again. Carry on normally.", loud_background_noise: "The background noise has eased. Carry on normally." };
   /* persistent conditions are told only after they have lasted this long (seconds) */
-  const AFTER = { background_voices: 8, multiple_voices: 12, people_and_voices: 8, music: 15, tv_radio: 12, construction: 12, loud_background_noise: 0, candidate_absent: 0, mic_interference: 0 };
+  const AFTER = { multiple_faces: 12, phone_visible: 4, other_device_visible: 20, gesture_raised_hand: 0, gesture_middle_finger: 0, background_voices: 8, multiple_voices: 12, people_and_voices: 8, music: 15, tv_radio: 12, construction: 12, loud_background_noise: 0, candidate_absent: 0, mic_interference: 0 };
 
+  /* told when an occurrence ENDS, because that is when the interviewer can act on it */
+  const ON_CLOSE = {
+    tab_hidden: ev => (ev.end - ev.start) >= 10 ? "The candidate's interview page was inactive for about " + Math.round(ev.end - ev.start) + " seconds and they have just come back. Do not accuse and do not assume why. If it happened in the middle of an answer, calmly invite them to continue where they left off. If the page has now been inactive several times, you may ask once, neutrally, whether they needed to look something up." : null,
+    window_blurred: ev => (ev.end - ev.start) >= 20 ? "The candidate's interview window was not the active window for about " + Math.round(ev.end - ev.start) + " seconds. Do not accuse and do not assume why. Carry on, and invite them to continue if they were mid-answer." : null,
+  };
   class NoteGate {   // decides what to tell the interviewer, and when; every call returns a list of strings (usually empty)
     constructor(o) { this.o = Object.assign({ cooldown: 90 }, o || {}); this.sent = {}; this.said = {}; }
     _mk(kind, ev) { const f = NOTE[kind]; if (!f) return null; ev._dur = (this.t || 0) - ev.start; return HEAD + f(ev); }
@@ -231,6 +283,7 @@
       if (phase === "instant") { if (NOTE[ev.kind] && (AFTER[ev.kind] === undefined || AFTER[ev.kind] === 0)) this._try(ev, t, out, false); return out; }
       if (phase === "open" && AFTER[ev.kind] === 0 && (ev.kind !== "candidate_absent" || ev.severity === "major")) this._try(ev, t, out, false);
       if (phase === "escalate" && NOTE[ev.kind] && ev.severity === "major") this._try(ev, t, out, true);
+      if (phase === "close" && ON_CLOSE[ev.kind]) { const m = ON_CLOSE[ev.kind](ev); if (m) { this.lastAny = t; out.push(HEAD + m); } return out; }
       if (phase === "close" && RESOLVED[ev.kind] && this.said[ev.cid] && ev.severity !== "info") { out.push(HEAD + RESOLVED[ev.kind]); }
       return out;
     }
@@ -241,9 +294,11 @@
     }
     _try(ev, t, out, bypass) {
       const last = this.sent[ev.kind]; if (!bypass && last !== undefined && t - last < this.o.cooldown) return;
+      if (!bypass && ev.severity !== "major" && this.lastAny !== undefined && t - this.lastAny < 15) return;   // one thing at a time: a lower-priority note waits behind the last one
+      this.lastAny = t;
       const s = this._mk(ev.kind, ev); if (!s) return; this.sent[ev.kind] = t; this.said[ev.cid] = true; out.push(s);
     }
   }
 
-  return { KINDS, SEV, Engine, NoteGate, describe, severityOf, fmtDur, HEAD };
+  return { KINDS, SEV, GESTURES, Engine, NoteGate, describe, severityOf, fmtDur, HEAD };
 });
