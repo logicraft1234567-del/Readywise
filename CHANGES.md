@@ -1,3 +1,18 @@
+# Live interview repair (Dec 2026)
+
+## Cause found
+- `core/static/js/room.js`, `bargeIn()`: the statements `stopSpeech(); interrupted = true;` had been pasted onto the end of a `//` comment line, so they never ran. Pressing **Interrupt** (or speaking over the interviewer when "Let me interrupt" is on) started the candidate's answer but left the interviewer's audio playing, never tagged the answer as an interruption, and when the old audio ended the room restarted the answer window a second time. The candidate could not take the floor cleanly, which reads as "the live interview does not work".
+- Reproduced in Chromium before the fix (interviewer audio still playing after Interrupt, `token` and `interrupted` unchanged) and confirmed fixed after.
+
+## Changed
+- `room.js`: `bargeIn()` restored (the two statements are on their own line again).
+- `live.js`: the interviewer's speaker audio context is resumed if the browser starts it suspended, so Gemini Live voice is always audible.
+- `views.py`: when the live voice token cannot be created, the real cause is written to the server log (`readywise.live`) instead of being swallowed.
+- Added `tests/test_room_regressions.py` and `tests/browser/` (Chromium tests with fake camera and microphone, no Django or API keys needed; see its README).
+
+## Not changed
+The live engine, standard Groq voice flow, panel, scoring, fact-check, assessment stages, animated entry sequence, room awareness and the MediaPipe vision layer are untouched.
+
 # ReadyWise is now a solo platform, with a new visual layer
 
 ## Removed: everything that let several people share one interview

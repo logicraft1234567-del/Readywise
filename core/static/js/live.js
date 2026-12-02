@@ -53,6 +53,7 @@ const Live = (() => {
   function startOut() {
     outCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: OUT_RATE }); outGain = outCtx.createGain(); outAn = outCtx.createAnalyser(); outAn.fftSize = 512;
     outGain.connect(outAn); outAn.connect(outCtx.destination); nextT = 0;
+    if (outCtx.state === "suspended") outCtx.resume().catch(() => { });   // some browsers start the speaker context suspended; the interviewer must be audible
   }
   function play(b64data) {
     const bin = atob(b64data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);

@@ -12,6 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import *
+import logging
 from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment, assessments
 from .services import transcript as tsq, findings as fnd
 from . import jobs
@@ -679,7 +680,9 @@ def room_live_token(request, pk):
     try: body = json.loads(request.body or b"{}")
     except ValueError: body = {}
     try: return JsonResponse(live.mint(s, only=body["iv"]) if isinstance(body.get("iv"), int) else live.mint(s))   # one interviewer's token for a reconnect, otherwise the whole panel
-    except Exception: return JsonResponse({"error": "The live voice could not start."}, status=502)
+    except Exception:
+        logging.getLogger("readywise.live").exception("Live voice token could not be minted (check LIVE_GEMINI_KEYS and LIVE_MODEL)")   # the cause goes to the server log instead of vanishing
+        return JsonResponse({"error": "The live voice could not start."}, status=502)
 
 @login_required
 @require_POST

@@ -174,7 +174,8 @@ function startAnswer(fromBarge) {
   if (LIMIT && !BENCH) { let left = LIMIT; $("limitbox").textContent = left + "s"; clearInterval(answerTimer); answerTimer = setInterval(() => { left--; $("limitbox").textContent = left + "s"; if (left <= 0) { clearInterval(answerTimer); doneAnswering(); } }, 1000); }
 }
 function bargeIn(manual) {
-  if (phase !== "speaking" || (current && current.end)) return;   // the closing words are never interrupted const who = lastSpeaker; stopSpeech(); interrupted = true;
+  if (phase !== "speaking" || (current && current.end)) return;   // the closing words are never interrupted
+  stopSpeech(); interrupted = true;   // silence the interviewer and tag the answer as an interruption (this line used to sit inside the comment above, so nothing was stopped)
   startAnswer(!manual); setState("Your turn."); if (manual && !cap) toast("Type your answer, then press Send.");
 }
 async function doneAnswering() {
