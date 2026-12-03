@@ -132,9 +132,12 @@ function browserSay(p, text, cb) {
   u.onend = cb; u.onerror = cb; speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
 let actx = null;
+/* The first question is fetched while the 3-2-1 countdown plays (standard voice), so it is ready the moment the countdown ends. */
+let PRE_FIRST = null, PRE_AUDIO = null;
+const ttsPart = async (body, i) => { const r = await fetch(`/room/${SID}/tts/`, { method: "POST", headers: { "X-CSRFToken": csrf(), "Content-Type": "application/json" }, body: JSON.stringify({ ...body, part: i }) }); if (!r.ok) throw 0; return { blob: await r.blob(), n: +(r.headers.get("X-Parts") || 1) }; };
 async function playVoice(p, body, text, fin) {
   const my = ++token; let done = false, started = false; const end = () => { if (done || my !== token) return; done = true; fin(); };
-  const getPart = async i => { const r = await fetch(`/room/${SID}/tts/`, { method: "POST", headers: { "X-CSRFToken": csrf(), "Content-Type": "application/json" }, body: JSON.stringify({ ...body, part: i }) }); if (!r.ok) throw 0; return { blob: await r.blob(), n: +(r.headers.get("X-Parts") || 1) }; };
+  const getPart = i => ttsPart(body, i);
   const playBlob = blob => new Promise((res, rej) => {   // one piece of the reply, with the mouth-bars following the real audio
     const a = new Audio(URL.createObjectURL(blob)); speechAudio = a; const an = actx.createAnalyser(); an.fftSize = 256; const b = new Uint8Array(an.fftSize); actx.createMediaElementSource(a).connect(an); an.connect(actx.destination);
     a.onended = () => { bars(p.id, 0); res(); }; a.onerror = () => rej(new Error("audio")); a.play().catch(rej);
@@ -142,7 +145,8 @@ async function playVoice(p, body, text, fin) {
   });
   try {
     if (NON_EN) throw 0;
-    const first = await getPart(0); if (my !== token) return;   // the first sentence arrives on its own, so the voice starts at once
+    const pa = PRE_AUDIO && PRE_AUDIO.id === body.turn_id ? PRE_AUDIO.p : null; PRE_AUDIO = null;
+    const first = await (pa ? pa.catch(() => getPart(0)) : getPart(0)); if (my !== token) return;   // the first sentence arrives on its own, so the voice starts at once
     const rest = []; for (let i = 1; i < Math.max(1, first.n); i++) rest.push(getPart(i).catch(() => null));   // the other pieces are being made while the first one plays
     phase = "speaking"; setSpeaker(p.id); if (cap && ALLOW_INT) cap.open("watch"); actx = actx || new AudioContext(); await actx.resume(); started = true;
     await playBlob(first.blob);
@@ -160,7 +164,10 @@ async function next(answer, tag) {
   phase = "thinking"; setState("The panel is thinking…"); setSpeaker(null); $("send").disabled = true; $("pip").classList.remove("talking"); $("mestate").textContent = "Ready";
   try {
     try { if (typeof Env !== "undefined" && Env.active) await Env.flush(700); } catch (e) { }   // the newest room events reach the server before the next question is written
-    const d = await post(`/room/${SID}/turn/`, { answer, tag, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined }); if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d);
+    const pre = (answer == null && !tag && PRE_FIRST) ? PRE_FIRST : null; PRE_FIRST = null;
+    let d = pre ? await pre : null;   // already asked for during the countdown
+    if (!d) d = await post(`/room/${SID}/turn/`, { answer, tag, t: t0 ? Math.floor((Date.now() - t0) / 1000) : undefined });
+    if (ending) return; retryNext = false; current = d; lastSpeaker = d.speaker; qCount = d.n; progress(d);
     logMsg(d.speaker.name + ", " + d.speaker.position, d.text, "i"); caption(d.text); setSpeaker(d.speaker.id); setState(d.speaker.name + " is speaking" + (ALLOW_INT && cap ? " (start talking to interrupt)" : ""));
     if (d.challenge) openBench(d.challenge);
     playVoice(d.speaker, { turn_id: d.turn_id }, d.text, () => { setSpeaker(null); if (d.end) { setState(d.reason === "unprofessional" ? "The interviewer is ending the interview…" : "The panel is closing the meeting…"); setTimeout(() => finish(false, d.reason), 900); return; } if (d.intro) { next(null); return; } startAnswer(); });
@@ -288,7 +295,10 @@ async function begin() {
   if (wantRec && window.MediaRecorder) { rec = new MediaRecorder(stream); rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.start(1000); }
   if ($("vconsent").checked && stream && stream.getVideoTracks().length) { const cv = document.createElement("canvas"), snap = () => { const v = $("me"); if (camOff || FRAMES.length >= 5 || !v.videoWidth) return; cv.width = 320; cv.height = Math.round(320 * v.videoHeight / v.videoWidth); cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); FRAMES.push(cv.toDataURL("image/jpeg", .6).split(",")[1]); }; setTimeout(snap, 8000); setInterval(snap, 40000); }
   if (cap) cap.close();  // the setup test window is done
-  rwCountdown({ title: "Interview starting", sub: "Your panel is joining the room. Take a breath.", onDone: () => { t0 = Date.now(); if (typeof Env !== "undefined") Env.start().catch(() => { }); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); } });
+  const liveReady = !!(typeof Live !== "undefined" && Live.isReady && Live.isReady() && $("liveconsent").checked);
+  if (liveReady) Live.warm();   // microphone and speaker open now, from the click, so the first interviewer can speak the instant the countdown ends
+  else if (!($("liveconsent").checked && stream && stream.getAudioTracks().length && !(typeof Live !== "undefined" && Live.failed && Live.failed()))) { PRE_FIRST = post(`/room/${SID}/turn/`, { answer: null }).then(d => { try { if (!NON_EN && d && d.turn_id) PRE_AUDIO = { id: d.turn_id, p: ttsPart({ turn_id: d.turn_id }, 0) }; if (PRE_AUDIO) PRE_AUDIO.p.catch(() => { }); } catch (e) { } return d; }).catch(() => null); }
+  rwCountdown({ title: "Interview starting", sub: "Your panel is in the room. Take a breath.", onDone: () => { t0 = Date.now(); if (typeof Env !== "undefined") Env.start().catch(() => { }); clockT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("clock").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); tickBar(); }, 1000); speechSynthesis.getVoices(); Live.tryStart().then(ok => { if (!ok) next(null); }); } });
 }
 /* ---------- closing the meeting: everyone leaves, then the AI works while an animation plays until the report is ready ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -315,16 +325,48 @@ async function finish(byUser, reason) {   // reason: why the interviewer ended i
   if (ending) return; ending = true; phase = "idle"; Vis.stop(); const envDone = (typeof Env !== "undefined" && Env.active) ? Env.finish().catch(() => { }) : Promise.resolve(); clearInterval(answerTimer); clearInterval(benchT); stopSpeech(); setSpeaker(null); $("limitbox").textContent = ""; $("live").classList.remove("build");
   document.querySelectorAll(".rm-ctl .rm-btn").forEach(b => b.disabled = true); $("typebox").classList.remove("show");
   setState(byUser ? "You ended the interview." : reason === "unprofessional" ? "The interviewer ended the interview." : "The interview has ended.");
-  const liveStop = (typeof Live !== "undefined" && Live.active) ? Live.stop() : Promise.resolve();   // saves the last words while the panel leaves
-  await leaveRoom(); showEnding(byUser ? "The interview has ended" : reason === "unprofessional" ? "The interviewer ended the interview" : "The interview has ended"); const shown = sleep(4000); await liveStop; clearInterval(clockT);
-  if (cap) { try { await cap.close(); } catch (e) { } cap.destroy(); }
-  const stop = new Promise(r => { if (rec && rec.state !== "inactive") { rec.onstop = r; rec.stop(); } else r(); }); await stop;
+  /* Once the interview is over there is no way back into the room: every step below is guarded, so one failing step can never leave the ending screen stuck. */
+  const liveStop = (typeof Live !== "undefined" && Live.active) ? Live.stop().catch(() => { }) : Promise.resolve();   // saves the last words while the panel leaves
+  try { await leaveRoom(); } catch (e) { console.warn("leaveRoom", e); }
+  showEnding(byUser ? "The interview has ended" : reason === "unprofessional" ? "The interviewer ended the interview" : "The interview has ended"); const shown = sleep(4000);
+  await Promise.race([liveStop, sleep(8000)]); clearInterval(clockT);
+  if (cap) { try { await Promise.race([cap.close(), sleep(3000)]); } catch (e) { } try { cap.destroy(); } catch (e) { } }
+  const stop = new Promise(r => { try { if (rec && rec.state !== "inactive") { rec.onstop = r; rec.stop(); } else r(); } catch (e) { r(); } }); await Promise.race([stop, sleep(4000)]);
   let upload = Promise.resolve();   // the recording uploads while the evaluation runs; the report opens as soon as both are done (the upload is waited for at most 3 s more)
   if (chunks.length) { const f = new FormData(); f.append("rec", new Blob(chunks, { type: "video/webm" }), "session.webm"); upload = post(`/room/${SID}/recording/`, f, true).catch(() => { }); }
   if (stream) stream.getTracks().forEach(t => t.stop());
-  try {
-    await envDone; const d = await post(`/room/${SID}/finish/`, { frames: FRAMES, camera: Vis.summary(), reason: reason || "" });
-    if (d.job) await pollJob(d.job, () => { }, 350); await Promise.race([upload, new Promise(r => setTimeout(r, 3000))]);
-    await shown; $("rm-end").classList.add("done"); await sleep(700); location.href = d.url;   // the animation always plays to its end before the report opens
-  } catch (e) { toast(e.message, true); hideEnding(); ending = false; document.querySelectorAll(".rm-ctl .rm-btn").forEach(b => b.disabled = false); }
+  await Promise.race([envDone, sleep(4000)]);
+  completeFinish({ frames: FRAMES, camera: Vis.summary(), reason: reason || "" }, upload, shown);
+}
+/* Ask the server to evaluate, wait for the report, then open it. A passing failure is retried by itself; if it keeps failing the ending screen says so in plain words and
+   offers Try again, Open my report (which can re-run the evaluation) and Back to the interview page. The candidate is never put back in the finished room. */
+let FIN = null, finishArgs = null;
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("The report is taking longer than usual."), { slow: true })), ms))]);
+async function completeFinish(payload, upload, shown) {
+  finishArgs = finishArgs || { payload, upload, shown }; let last = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (!FIN) FIN = await post(`/room/${SID}/finish/`, finishArgs.payload);
+      if (FIN.job) await withTimeout(pollJob(FIN.job, () => { }, 350), 150000);
+      await Promise.race([finishArgs.upload, new Promise(r => setTimeout(r, 3000))]);
+      await finishArgs.shown; $("rm-end").classList.add("done"); await sleep(700); location.href = FIN.url; return;   // the animation always plays to its end before the report opens
+    } catch (e) {
+      last = e; console.warn("finish attempt " + (attempt + 1) + " failed", e);
+      if (!(e instanceof TypeError || e instanceof SyntaxError || e.slow)) FIN = null;   // the evaluation itself failed: the next try asks for a new one. A dropped connection only polls again.
+      if (e.slow) break;
+      if (attempt < 2) { endText("Still working on your report…"); await sleep(2500 * (attempt + 1)); }
+    }
+  }
+  endFailed(last);
+}
+function endText(t) { const tx = $("rm-end-tx"); if (tx) { clearInterval(endT); tx.textContent = t; } }
+function endFailed(e) {
+  const o = $("rm-end"); if (!o) { location.href = `/report/${SID}/`; return; }
+  clearInterval(endT); o.classList.add("err"); o.setAttribute("role", "alert"); $("rm-end-h").textContent = "Your interview is saved";
+  const slow = e && e.slow; $("rm-end-tx").textContent = (slow ? "Your report is taking longer than usual to write. " : "Your report could not be finished just now. ") + "Everything you said is saved, so nothing is lost." + (e && e.message && !slow ? " (" + String(e.message).slice(0, 160) + ")" : "");
+  let box = o.querySelector(".rm-end-act"); if (box) box.remove();
+  box = document.createElement("div"); box.className = "rm-end-act";
+  box.innerHTML = '<button type="button" class="btn solid" id="rm-end-retry">Try again</button><a class="btn" id="rm-end-rep" href="/report/' + SID + '/">Open my report</a><a class="btn" href="/w/' + WSID + '/">Interview page</a>';
+  o.appendChild(box); const rb = $("rm-end-retry"); rb.addEventListener("click", () => { box.remove(); o.classList.remove("err"); o.setAttribute("role", "status"); $("rm-end-h").textContent = "The interview has ended"; endText("Trying again…"); FIN = null; completeFinish(); });
+  try { rb.focus(); } catch (x) { }
 }

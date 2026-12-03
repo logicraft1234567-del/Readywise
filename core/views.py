@@ -580,7 +580,20 @@ def ws_job(request, pk):
 
 @login_required
 def room_job(request, pk):
-    s = mine(Session, request, pk); return JsonResponse({"state": s.status, "url": f"/report/{s.pk}/", "error": "Evaluation failed. Open the room again to retry." if s.status == "error" else ""})
+    s = mine(Session, request, pk); a = s.assessment or {}
+    return JsonResponse({"state": s.status, "url": f"/report/{s.pk}/", "error": "The evaluation did not finish. Your interview is saved and you can run it again." if s.status == "error" else "", "detail": str(a.get("eval_error", ""))[:300] if s.status == "error" else ""})
+
+@login_required
+@require_POST
+@ajax
+def room_retry_eval(request, pk):
+    """Run the evaluation again for an interview that has already ended (it failed, or the server restarted while it ran). Never re-opens the room."""
+    s = mine(Session, request, pk)
+    if not s.ended_at: return JsonResponse({"error": "This interview has not ended yet."}, status=400)
+    if s.status == "done" and getattr(s, "evaluation", None): return JsonResponse({"url": f"/report/{s.pk}/", "job": None})
+    a = dict(s.assessment or {}); a.pop("eval_error", None); s.assessment = a; s.status = "evaluating"; s.save()
+    q = jobs.dispatch(jobs.finalize_task, s.pk, [], None)
+    return JsonResponse({"url": f"/report/{s.pk}/", "job": f"/room/{s.pk}/job/" if q else None})
 
 SAY = {"retry": "I did not catch an answer. Please go ahead when you are ready.", "nudge": "Take your time. Whenever you are ready."}
 
@@ -645,6 +658,8 @@ def report(request, pk):
             "crit_na": [c for c in bd.get("critical", {}).get("items", []) if c["status"] == "not_assessed"],
             "strong": [c for c in (ev.competencies if ev else []) if isinstance(c, dict) and c.get("score") is not None and c["score"] >= 70],
             "weak": [c for c in (ev.competencies if ev else []) if isinstance(c, dict) and c.get("score") is not None and c["score"] < 55 and c.get("rating") in ("not_demonstrated", "partial")]}
+    ctx_["eval_error"] = str((s.assessment or {}).get("eval_error", ""))[:300] if s.status == "error" else ""
+    ctx_["eval_stuck"] = s.status == "evaluating" and bool(s.ended_at) and (timezone.now() - s.ended_at).total_seconds() > 240   # no result four minutes after the end: the run was probably cut off
     try: ctx_["env"] = environment.report_for(s)   # its own section; never mixed into the score
     except Exception: ctx_["env"] = None
     return render(request, "core/report.html", ctx_)

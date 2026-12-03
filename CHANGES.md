@@ -1,3 +1,26 @@
+# Panel ready before Enter, end-interview recovery, floating menu, 8 new interviewers (Dec 3 2026)
+
+## 1. The panel is in the room before you press Enter
+- Before: pressing Enter played a "joined the room" animation, then the 3-2-1 countdown, and only then did the live voice connect, so you waited inside the room for the interviewers.
+- Now: on the last lobby step the panel gets ready while you read the summary. Each interviewer shows "joining…" then "here" as their live connection really comes up. **Enter stays disabled until everyone is here.** If the live voice cannot connect (22 s limit) the lobby says so, switches to the standard voice and lets you enter.
+- After Enter nothing connects: the microphone/speaker open from the click, the countdown plays, and the first interviewer speaks as soon as it ends. For the standard voice, the first question and its audio are fetched during the countdown.
+- Going Back from the last step hangs the live connections up and restores the panel. Files: `live.js` (`prepare`, `warm`, `discard`, faster `tryStart`), `room-entry.js`, `room.js`, `room-entry.css`.
+
+## 2. Ending an interview can no longer loop
+- Cause: after End, the camera, microphone and live voice are shut down and the room waits for the report. If the evaluation failed, the old code re-enabled the room's buttons (a dead room) with a 4-second toast, so End just repeated the same failure.
+- Now: `finish()` guards every step with timeouts, retries a failed evaluation automatically, and if it still fails the ending screen says so in plain words with **Try again**, **Open my report** and **Interview page**. You are never put back in the finished room.
+- The report page shows "The evaluation did not finish" (or "taking longer than usual" after 4 minutes) with **Run the evaluation again** (`POST /room/<id>/retry/`). The saved reason is stored on the session (`assessment.eval_error`) and written to the server log; check it to see why an evaluation failed. The evaluation itself is retried once for a passing provider error.
+
+## 3. Floating menu on the dashboard and every app page (desktop, over 1000 px)
+- The menu rests as three small icon pills and opens when the pointer comes close: pills lean toward the cursor and a light ring wakes up as you approach, then spring open with a shock ring, sparks, icons spinning in, labels rising letter by letter, a light that glides between rows and rows that swell near the pointer. It closes when the pointer leaves. Keyboard focus opens it, Esc closes it; wide touch screens open on the first tap; reduced-motion is respected. Phones and small tablets keep the bottom tab bar. Files: `dock.css`, `dock.js`, `app_base.html`.
+
+## 4. Eight new interviewers
+- Tunde (CTO), Marcus (CTO, scale-up), Camille (fashion creative director), Antoine (executive chef), Kelechi (COO) and three board members: Ngozi, Richard and Eleanor, each with a question bank, voice and a "Board" badge. They join the existing ten (18 built-in). Photos `img/i20.jpg` to `i27.jpg`. Which three are board members is a one-word change in `SEED` (`services/logic.py`) if you want different ones.
+
+## Tests
+- New: `tests/test_end_recovery_and_panel.py`, `tests/browser/run_gate_ready.py` (slow live connection, Enter locked, no connection after Enter), `tests/browser/run_end_fail.py` (finish keeps failing, then recovers). The three older browser harnesses (`run_flow/run_live/run_barge`) click the old lobby button and already failed before this change.
+- 35 other tests fail in this environment both before and after this change (missing API keys and Django version differences); no new failures.
+
 # Live interview repair (Dec 2026)
 
 ## Cause found

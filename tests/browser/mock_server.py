@@ -26,6 +26,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/room/1/": return self._send(200, render_room.build(PANEL, 0).encode(), "text/html; charset=utf-8")
         if p == "/__log": return self._send(200, LOG)
         if p == "/__live": STATE["live"] = True; return self._send(200, {"ok": 1})
+        if p.startswith("/__finish_fail"): STATE["finish_fail"] = int(self.path.split("n=")[1]) if "n=" in self.path else 9; return self._send(200, {"ok": 1})
         if p == "/__std": STATE["live"] = False; STATE["turn"] = 0; del LOG[:]; return self._send(200, {"ok": 1})
         if p.startswith("/static/"):
             f = os.path.join(STATIC, p[len("/static/"):])
@@ -53,7 +54,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/room/1/tts/":
             if STATE["tts_fail"]: return self._send(500, {"error": "tts down"})
             return self._send(200, wav_bytes(1.2), "audio/wav", {"X-Parts": "1", "Access-Control-Expose-Headers": "X-Parts"})
-        if p == "/room/1/finish/": return self._send(200, {"url": "/report/1/", "job": None})
+        if p == "/room/1/finish/":
+            with LOCK:
+                if STATE.get("finish_fail", 0) > 0: STATE["finish_fail"] -= 1; return self._send(500, {"error": "The server could not finish the interview."})
+            return self._send(200, {"url": "/report/1/", "job": None})
         if p in ("/room/1/env/",): return self._send(200, {"ok": True})
         if p == "/room/1/recording/": return self._send(200, {"ok": True})
         if p == "/room/1/live/token/":

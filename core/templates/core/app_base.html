@@ -4,23 +4,31 @@
 <link rel="stylesheet" href="{% static 'css/fonts.css' %}">
 <link rel="stylesheet" href="{% static 'css/app.css' %}"><link rel="stylesheet" href="{% static 'css/tailwind.css' %}"><link rel="stylesheet" href="{% static 'css/planner.css' %}"><link rel="stylesheet" href="{% static 'css/brand.css' %}"><link rel="stylesheet" href="{% static 'css/polish.css' %}"><link rel="stylesheet" href="{% static 'css/alive.css' %}">
 <script src="{% static 'vendor/gsap/gsap.min.js' %}"></script>
-<script src="{% static 'vendor/lucide/lucide.min.js' %}"></script><script src="{% static 'js/voice.js' %}" defer></script><script src="{% static 'js/dictate.js' %}" defer></script><script src="{% static 'vendor/chartjs/chart.umd.js' %}"></script><script>rwChartTheme()</script><script src="{% static 'js/app.js' %}" defer></script><script src="{% static 'js/motion.js' %}" defer></script><script src="{% static 'js/alive.js' %}" defer></script><script src="{% static 'js/planner.js' %}" defer></script>{% block head %}{% endblock %}<script src="{% static 'js/studio.js' %}" defer></script><link rel="stylesheet" href="{% static 'css/studio.css' %}"></head>
+<script src="{% static 'vendor/lucide/lucide.min.js' %}"></script><script src="{% static 'js/voice.js' %}" defer></script><script src="{% static 'js/dictate.js' %}" defer></script><script src="{% static 'vendor/chartjs/chart.umd.js' %}"></script><script>rwChartTheme()</script><script src="{% static 'js/app.js' %}" defer></script><script src="{% static 'js/motion.js' %}" defer></script><script src="{% static 'js/alive.js' %}" defer></script><script src="{% static 'js/planner.js' %}" defer></script>{% block head %}{% endblock %}<script src="{% static 'js/studio.js' %}" defer></script><link rel="stylesheet" href="{% static 'css/studio.css' %}"><link rel="stylesheet" href="{% static 'css/dock.css' %}"><script src="{% static 'js/dock.js' %}" defer></script></head>
 <body class="{% block shellcls %}{% endblock %}" data-today="{% now 'Y-m-d' %}" data-first-name="{{ user.first_name|default:user.username }}">
 <a class="skip" href="#content">Skip to content</a>
 {% with n=request.resolver_match.url_name %}<div class="app">
-<aside class="side" id="side" aria-label="Sidebar"><a class="logo" href="{% url 'dashboard' %}"><img src="{% static 'img/mark.svg' %}" alt="">ReadyWise</a>
-<a class="btn solid justify-center" href="{% url 'ws_new' %}" style="margin-bottom:.4rem"><i data-lucide="plus" width="16"></i>New interview</a>
-<div class="grp">Workspace</div>
-<a class="nl {% if n == 'dashboard' %}on{% endif %}" href="{% url 'dashboard' %}"><i data-lucide="layout-dashboard" width="17"></i><span class="t">Dashboard</span></a>
-<a class="nl {% if n == 'tasks' %}on{% endif %}" href="{% url 'tasks' %}"><i data-lucide="list-checks" width="17"></i><span class="t">Tasks</span><span class="nl-n" id="side-n" {% if not due_count %}hidden{% endif %}>{{ due_count }}</span></a>
-<a class="nl {% if n == 'calendar' %}on{% endif %}" href="{% url 'calendar' %}"><i data-lucide="calendar-days" width="17"></i><span class="t">Calendar</span></a>
-<a class="nl {% if n == 'analytics' %}on{% endif %}" href="{% url 'analytics' %}"><i data-lucide="chart-column" width="17"></i><span class="t">Analytics</span></a>
-<a class="nl {% if n == 'interviewers' or n == 'interviewer_new' %}on{% endif %}" href="{% url 'interviewers' %}"><i data-lucide="users" width="17"></i><span class="t">Interviewers</span></a>
-<a class="nl {% if n == 'profile' %}on{% endif %}" href="{% url 'profile' %}"><i data-lucide="user-round" width="17"></i><span class="t">Profile and CV</span></a>
-<a class="nl {% if n == 'guide' %}on{% endif %}" href="{% url 'guide' %}"><i data-lucide="book-open" width="17"></i><span class="t">How to use ReadyWise</span></a>
-<div class="grp">My interviews</div>
-{% for w in side_ws %}<a data-s="{{ w.title|lower }} {{ w.company|lower }}" class="nl {% if n == 'ws' and request.resolver_match.kwargs.pk == w.pk %}on{% endif %}" href="{% url 'ws' w.pk %}"><i data-lucide="folder" width="17"></i><span class="t">{{ w.title }}</span></a>{% empty %}<p class="text-sm px-3" style="color:var(--mut)">Nothing yet. Create your first interview above.</p>{% endfor %}
-<div class="me"><span class="avatar-dot">{{ user.username|first|upper }}</span><div class="flex-1 min-w-0"><div class="font-semibold text-sm truncate">{{ user.username }}</div><a class="text-xs" style="color:var(--mut)" href="{% url 'logout' %}">Log out</a></div></div></aside>
+<div class="dk-veil" id="dk-veil" aria-hidden="true"></div>
+<aside class="side dock" id="side" aria-label="Main menu" data-state="idle">
+<div class="dk-col">
+<nav class="dk-pill dk-nav" aria-label="Workspace"><span class="dk-hi" aria-hidden="true"></span>
+<a class="dk-brand" href="{% url 'dashboard' %}" aria-label="ReadyWise home"><img src="{% static 'img/rw-mark.svg' %}" alt="" width="30" height="23"><span class="t">ReadyWise</span></a>
+<div class="dk-items">
+<a class="nl dk-i {% if n == 'dashboard' %}on{% endif %}" href="{% url 'dashboard' %}" aria-label="Dashboard"><span class="ic"><i data-lucide="layout-dashboard" width="19"></i></span><span class="t">Dashboard</span></a>
+<a class="nl dk-i {% if n == 'tasks' %}on{% endif %}" href="{% url 'tasks' %}" aria-label="Tasks"><span class="ic"><i data-lucide="list-checks" width="19"></i></span><span class="t">Tasks</span><span class="nl-n" id="side-n" {% if not due_count %}hidden{% endif %}>{{ due_count }}</span></a>
+<a class="nl dk-i {% if n == 'calendar' %}on{% endif %}" href="{% url 'calendar' %}" aria-label="Calendar"><span class="ic"><i data-lucide="calendar-days" width="19"></i></span><span class="t">Calendar</span></a>
+<a class="nl dk-i {% if n == 'analytics' %}on{% endif %}" href="{% url 'analytics' %}" aria-label="Analytics"><span class="ic"><i data-lucide="chart-column" width="19"></i></span><span class="t">Analytics</span></a>
+<a class="nl dk-i {% if n == 'interviewers' or n == 'interviewer_new' %}on{% endif %}" href="{% url 'interviewers' %}" aria-label="Interviewers"><span class="ic"><i data-lucide="users" width="19"></i></span><span class="t">Interviewers</span></a>
+<a class="nl dk-i {% if n == 'profile' %}on{% endif %}" href="{% url 'profile' %}" aria-label="Profile and CV"><span class="ic"><i data-lucide="user-round" width="19"></i></span><span class="t">Profile and CV</span></a>
+<a class="nl dk-i {% if n == 'guide' %}on{% endif %}" href="{% url 'guide' %}" aria-label="How to use ReadyWise"><span class="ic"><i data-lucide="book-open" width="19"></i></span><span class="t">How to use ReadyWise</span></a>
+</div>
+<div class="dk-ws"><div class="grp">My interviews</div>
+{% for w in side_ws %}<a data-s="{{ w.title|lower }} {{ w.company|lower }}" class="nl dk-i dk-sub {% if n == 'ws' and request.resolver_match.kwargs.pk == w.pk %}on{% endif %}" href="{% url 'ws' w.pk %}" aria-label="{{ w.title }}"><span class="ic"><i data-lucide="folder" width="17"></i></span><span class="t">{{ w.title }}</span></a>{% empty %}<p class="dk-empty">Nothing yet. Create your first interview.</p>{% endfor %}</div>
+</nav>
+<div class="dk-pill dk-newp"><a class="dk-new" href="{% url 'ws_new' %}" aria-label="New interview"><span class="ic"><i data-lucide="plus" width="19"></i></span><span class="t">New interview</span></a></div>
+<div class="dk-pill dk-me"><a class="avatar-dot" href="{% url 'profile' %}" aria-label="Profile">{{ user.username|first|upper }}</a><div class="dk-who"><b class="truncate">{{ user.username }}</b><a href="{% url 'logout' %}">Log out</a></div></div>
+</div>
+</aside>
 <main class="main" id="content"><header class="hdr"><a class="hdr-logo" href="{% url 'dashboard' %}" aria-label="ReadyWise home"><img src="{% static 'img/rw-mark.svg' %}" alt="" width="34" height="26"></a><button class="theme-btn burger" onclick="document.getElementById('side').classList.toggle('open')" aria-label="Menu"><i data-lucide="menu" width="18"></i></button>
 <div class="hdr-search" id="hs" role="search"><i data-lucide="search" width="16"></i><input id="gsearch" type="search" placeholder="Search interviews, tasks, reports" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="hs-list" aria-autocomplete="list" aria-label="Search interviews, tasks, reports"><kbd class="hs-key" aria-hidden="true">/</kbd><div class="hs-pop" id="hs-list" role="listbox" hidden></div></div><div class="flex-1"></div>{% block actions %}{% endblock %}
 <div class="np-wrap"><button type="button" class="theme-btn" id="bell" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif" title="Notifications" aria-label="Notifications" style="position:relative"><i data-lucide="bell" width="17"></i><span class="badge" id="bell-badge" {% if not due_count %}hidden{% endif %}>{{ due_count }}</span></button>

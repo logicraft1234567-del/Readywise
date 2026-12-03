@@ -261,18 +261,47 @@ const Live = (() => {
   }
 
   /* ---------- public ---------- */
-  api.tryStart = async function () {
-    const box = $("liveconsent"); if (!box || !box.checked) return false;
-    if (!stream || !stream.getAudioTracks().length) { toast("The live voice needs your microphone. Using the standard interview."); return false; }
-    try {
+  /* The panel is connected BEFORE the candidate presses Enter: prepare() runs in the lobby (step 4), so when the room opens every interviewer is already
+     there, listening, and the first one speaks as soon as the countdown ends. Nothing is sent to the models and the microphone is not streamed until then. */
+  let prepared = null, fullPanel = null;
+  const dropVoices = () => { voices.forEach(v => { if (v.ws) { v.ws.onclose = null; try { v.ws.close(); } catch (e) { } v.ws = null; } }); voices = []; active = null; };
+  const keepPanel = () => { const keep = voices.map(v => PANEL.find(p => p.id === v.id) || Object.assign({ gender: "m" }, v)); PANEL.length = 0; keep.forEach(p => PANEL.push(p)); };
+  api.prepare = function (onVoice) {
+    if (prepared) return prepared.promise;
+    const rec = { failed: false, at: Date.now() }; fullPanel = PANEL.slice();
+    rec.promise = (async () => {
+      const box = $("liveconsent"); if (!box || !box.checked) throw new Error("The live voice is off.");
+      if (!stream || !stream.getAudioTracks().length) throw new Error("The live voice needs your microphone.");
       meta = await post(`/room/${SID}/live/token/`, {}); const list = meta.voices && meta.voices.length ? meta.voices : [Object.assign({}, meta.lead, { token: meta.token })];
       voices = list.map(x => Object.assign({ spoke: 0, ws: null, handle: null, stale: false }, x));
-      startOut(); await startMic();
-      const res = await Promise.allSettled(voices.map(v => connect(v, false)));
+      const res = await Promise.allSettled(voices.map(v => connect(v, false).then(() => { if (onVoice) onVoice(v.id, true); }, e => { if (onVoice) onVoice(v.id, false); throw e; })));
       if (res[0].status === "rejected") throw res[0].reason;   // the lead must be there; a colleague who cannot join is simply left out
-      voices = voices.filter((v, i) => res[i].status === "fulfilled"); active = voices[0];
-      const keep = voices.map(v => PANEL.find(p => p.id === v.id) || Object.assign({ gender: "m" }, v)); PANEL.length = 0; keep.forEach(p => PANEL.push(p)); buildStage(); layoutSquares();
-    } catch (e) { cleanup(); toast((e && e.message ? e.message : "The live voice is unavailable") + " Using the standard interview."); return false; }
+      voices = voices.filter((v, i) => res[i].status === "fulfilled"); keepPanel(); return true;
+    })();
+    rec.promise.catch(() => { rec.failed = true; dropVoices(); });
+    prepared = rec; return rec.promise;
+  };
+  api.discard = function () {   // the candidate went back from the last lobby step: hang up quietly and restore the panel
+    if (api.active) return; dropVoices(); prepared = null;
+    if (fullPanel) { PANEL.length = 0; fullPanel.forEach(p => PANEL.push(p)); fullPanel = null; }
+  };
+  api.failed = () => !!(prepared && prepared.failed);
+  api.isReady = () => !!(prepared && !prepared.failed && voices.length);
+  api.warm = async function () {   // called from the Enter click, where the browser allows audio: opens the microphone and speaker so nothing is left to start later
+    try { if (!prepared || prepared.failed) return; if (!outCtx) startOut(); if (!inCtx) await startMic(); } catch (e) { }
+  };
+  api.tryStart = async function () {
+    const box = $("liveconsent"); if (!box || !box.checked) { api.discard(); return false; }
+    if (!stream || !stream.getAudioTracks().length) { api.discard(); toast("The live voice needs your microphone. Using the standard interview."); return false; }
+    try {
+      if (prepared && prepared.failed) throw new Error("The live voice is unavailable.");
+      const late = !prepared; await api.prepare();   // connects now only if the lobby did not already do it
+      if (!outCtx) startOut(); if (!inCtx) await startMic();
+      const n0 = voices.length; await Promise.all(voices.map(v => ensureOpen(v).catch(() => { v.dead = true; })));   // a socket that went quiet while waiting is reopened here
+      if (!voices.length || voices[0].dead) throw new Error("The live voice connection dropped.");
+      voices = voices.filter(v => !v.dead); active = voices[0];
+      if (late || voices.length !== n0) { keepPanel(); buildStage(); layoutSquares(); }
+    } catch (e) { dropVoices(); cleanup(); prepared = null; toast((e && e.message ? e.message : "The live voice is unavailable") + " Using the standard interview."); return false; }
     api.active = true; document.body.classList.add("live-on"); setState("Listening…"); floorAt = Date.now(); floorExch = 0; active.spoke = 0;
     send({ realtimeInput: { text: meta.opening } }); startFrames(); raf = requestAnimationFrame(loop); timers.push(setInterval(pump, 600), setInterval(pollFacts, 4000), setInterval(pollStage, 6000), setInterval(floorPolicy, 4000));
     const lim = meta.limit_s; timers.push(setTimeout(startClosing, Math.max(30, lim - 90) * 1000));

@@ -1,0 +1,107 @@
+/* ReadyWise floating dock: the app menu rests as three small glass pills (icons only) and opens when the pointer comes close.
+   Desktop only (>1000px). On phones and small tablets the bottom tab bar is used, exactly as before. Motion: dock.js (GSAP). */
+@property --dk-a{syntax:"<angle>";inherits:false;initial-value:0deg}
+@keyframes dk-spin{to{--dk-a:360deg}}
+@keyframes dk-breathe{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--b1) 26%,transparent)}50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--b1) 0%,transparent)}}
+@keyframes dk-ping{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+
+.dk-veil,.dk-spark,.dk-ring{display:none}
+@media (min-width:1001px){
+  :root{--dkw:58px;--dko:284px;--dkg:14px;--dk-spring:linear(0,.18 5%,.62 11%,.93 17%,1.08 23%,1.1 28%,1.05 36%,.99 46%,1.005 62%,1);--dk-ease:cubic-bezier(.22,1,.36,1)}
+  .app{display:block}
+  .app .main{margin-left:calc(var(--dkw) + var(--dkg)*2 + 4px)}
+  .app .side.dock{position:fixed;inset:0 auto 0 0;top:0;height:auto;width:auto;max-width:none;display:flex;align-items:center;padding:var(--dkg);margin:0;gap:0;background:none;border:0;border-radius:0;box-shadow:none;overflow:visible;overscroll-behavior:auto;pointer-events:none;z-index:70;--prox:0}
+  .dock .dk-col{display:flex;flex-direction:column;gap:10px;max-height:calc(100dvh - var(--dkg)*2);min-height:0;pointer-events:none}
+
+  /* a pill: icon-only at rest, a full panel when open */
+  .dock .dk-pill{pointer-events:auto;position:relative;width:var(--dkw);flex:none;min-height:0;padding:6px;border-radius:29px;overflow:hidden;isolation:isolate;
+    background:color-mix(in srgb,var(--surface) 82%,transparent);-webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 0 0 1px color-mix(in srgb,var(--line) 75%,transparent),0 14px 38px -16px rgba(13,21,48,.34),0 2px 6px -2px rgba(13,21,48,.12);
+    transform:translateX(calc(var(--prox)*9px)) scale(calc(1 + var(--prox)*.05));transform-origin:left center;
+    transition:width .85s var(--dk-spring),border-radius .55s var(--dk-ease),box-shadow .45s,background .4s}
+  .dock[data-state=open] .dk-pill{width:var(--dko);border-radius:28px;box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 0 0 1px color-mix(in srgb,var(--b1) 22%,var(--line)),0 30px 70px -22px rgba(13,21,48,.5),0 0 60px -14px color-mix(in srgb,var(--b1) 55%,transparent)}
+  /* aurora ring: shows faintly as the pointer approaches, fully when open */
+  .dock .dk-pill::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.6px;z-index:-1;pointer-events:none;
+    background:conic-gradient(from var(--dk-a),transparent 0 52%,var(--cyan) 66%,var(--b1) 80%,var(--vio,#7c5cff) 90%,transparent 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+    opacity:calc(var(--prox)*.85);animation:dk-spin 3.6s linear infinite;transition:opacity .5s}
+  .dock[data-state=open] .dk-pill::before{opacity:1}
+  /* a soft light that follows the pointer inside the pill */
+  .dock .dk-pill::after{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;opacity:0;transition:opacity .35s;
+    background:radial-gradient(190px circle at var(--mx,50%) var(--my,50%),color-mix(in srgb,var(--b1) 17%,transparent),color-mix(in srgb,var(--cyan) 7%,transparent) 45%,transparent 72%)}
+  .dock[data-state=open] .dk-pill:hover::after{opacity:1}
+
+  .dock .dk-nav{display:flex;flex-direction:column;min-height:0}
+  .dock .dk-hi{position:absolute;left:6px;right:6px;top:0;height:46px;border-radius:23px;z-index:-1;pointer-events:none;opacity:0;
+    background:linear-gradient(90deg,color-mix(in srgb,var(--b1) 17%,transparent),color-mix(in srgb,var(--cyan) 14%,transparent));
+    transform:translateY(var(--hy,0px));height:var(--hh,46px);transition:transform .5s var(--dk-spring),height .3s var(--dk-ease),opacity .25s}
+  .dock[data-state=open] .dk-nav.hov .dk-hi{opacity:1}
+
+  .dock .dk-brand{display:flex;align-items:center;height:48px;flex:none;color:var(--ink);text-decoration:none;white-space:nowrap}
+  .dock .dk-brand img{flex:none;width:30px;height:23px;margin:0 8px 0 8px;object-fit:contain;display:block}
+  .dock .dk-brand .t{font:500 1.18rem/1 var(--display,var(--ui));letter-spacing:-.03em}
+  .dock .dk-items{display:flex;flex-direction:column;gap:2px;padding-top:5px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent);flex:none}
+
+  .app .side.dock a.dk-i,.app .side.dock a.dk-new{position:relative;display:flex;align-items:center;gap:0;height:46px;padding:0;border-radius:23px;color:var(--ink2);font-weight:550;font-size:.93rem;text-decoration:none;white-space:nowrap;background:none;
+    transform:none;translate:calc(var(--m,0)*10px) 0;transition:background .3s,color .25s,translate .18s ease-out}
+  .app .side.dock a.dk-i:hover{transform:none;background:none;color:var(--ink)}
+  .app .side.dock a.dk-i .ic,.app .side.dock a.dk-new .ic{flex:none;width:46px;height:46px;display:grid;place-items:center}
+  .app .side.dock a.dk-i .ic svg,.app .side.dock a.dk-new .ic svg{color:inherit;stroke:currentColor;scale:calc(1 + var(--m,0)*.28);transition:scale .18s ease-out}
+  .app .side.dock a.dk-i i{transform:none}
+  .dock .dk-i .t,.dock .dk-new .t,.dock .dk-brand .t{display:inline-block;overflow:hidden;line-height:1.4;padding:0 16px 2px 2px;opacity:0;transition:opacity .2s}
+  .dock .dk-brand .t{padding-left:2px}
+  .dock[data-state=open] .dk-i .t,.dock[data-state=open] .dk-new .t,.dock[data-state=open] .dk-brand .t{opacity:1;transition:opacity .25s .12s}
+  .dock .ch{display:inline-block;will-change:transform}
+  .app .side.dock a.dk-i.on{background:color-mix(in srgb,var(--b1) 13%,transparent);color:var(--b1);font-weight:650}
+  .app .side.dock a.dk-i.on svg{color:var(--b1);stroke:var(--b1)}
+  .dock:not([data-state=open]) .dk-i.on .ic{animation:dk-breathe 3.2s ease-in-out infinite;border-radius:50%}
+  [data-theme=dark] .app .side.dock a.dk-i.on{background:color-mix(in srgb,var(--b1) 20%,transparent)}
+  .dock .dk-i .nl-n{position:absolute;top:5px;left:27px;margin:0;min-width:17px;height:17px;padding:0 4px;font-size:.64rem;transition:left .5s var(--dk-ease),top .5s var(--dk-ease)}
+  .dock[data-state=open] .dk-i .nl-n{top:14px;left:auto;right:14px}
+
+  /* interviews list: only in the open panel */
+  .dock .dk-ws{flex:1 1 auto;min-height:0;max-height:0;opacity:0;overflow:hidden;transition:max-height .7s var(--dk-ease),opacity .35s,margin .4s}
+  .dock[data-state=open] .dk-ws{max-height:30dvh;opacity:1;overflow-y:auto;margin-top:6px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent);padding-top:2px;overscroll-behavior:contain;scrollbar-width:thin}
+  .dock .dk-ws .grp{margin:.6rem .9rem .3rem;font-size:.66rem;letter-spacing:.12em;text-transform:uppercase;font-weight:650;color:var(--mut)}
+  .app .side.dock a.dk-sub{height:38px;border-radius:19px;font-size:.88rem;font-weight:500}
+  .app .side.dock a.dk-sub .ic{width:38px;height:38px}
+  .dock .dk-empty{margin:.2rem .9rem .6rem;font-size:.8rem;line-height:1.35;color:var(--mut)}
+
+  /* new interview: liquid-fill on hover */
+  .app .side.dock a.dk-new{margin:0;color:var(--b1);background:linear-gradient(105deg,var(--b1),var(--cyan)) left center/0% 100% no-repeat;transition:background-size .6s var(--dk-ease),color .3s}
+  .app .side.dock a.dk-new:hover,.app .side.dock a.dk-new:focus-visible{background-size:100% 100%;color:#fff}
+  .dock a.dk-new{width:100%}
+  .dock .nl-n[hidden]{display:none}
+
+  .dock .dk-me{display:flex;align-items:center;gap:0;min-height:58px;padding:6px}
+  .dock .dk-me .avatar-dot{flex:none;width:46px;height:46px;font-size:1.02rem;display:grid;place-items:center;text-decoration:none}
+  .dock .dk-who{min-width:0;display:flex;flex-direction:column;gap:1px;padding:0 14px 0 8px;opacity:0;transform:translateX(-8px);transition:opacity .2s,transform .3s}
+  .dock[data-state=open] .dk-who{opacity:1;transform:none;transition:opacity .3s .16s,transform .5s var(--dk-ease) .16s}
+  .dock .dk-who b{font-size:.92rem;font-weight:650;color:var(--ink)}
+  .dock .dk-who a{font-size:.78rem;color:var(--mut);text-decoration:none}.dock .dk-who a:hover{color:var(--b1)}
+
+  /* the page behind softens while the dock is open */
+  .dk-veil{display:block;position:fixed;inset:0;z-index:60;pointer-events:none;opacity:0;transition:opacity .6s var(--dk-ease);
+    background:linear-gradient(90deg,color-mix(in srgb,var(--paper) 72%,transparent) 0,color-mix(in srgb,var(--paper) 38%,transparent) 340px,transparent 620px);
+    -webkit-backdrop-filter:blur(7px) saturate(1.2);backdrop-filter:blur(7px) saturate(1.2);-webkit-mask-image:linear-gradient(90deg,#000 0,#000 300px,transparent 640px);mask-image:linear-gradient(90deg,#000 0,#000 300px,transparent 640px)}
+  body:has(.dock[data-state=open]) .dk-veil{opacity:1}
+  .dk-spark{display:block;position:fixed;left:0;top:0;width:7px;height:7px;margin:-3px 0 0 -3px;border-radius:50%;pointer-events:none;z-index:90;background:var(--cyan);box-shadow:0 0 12px 2px var(--cyan)}
+  .dk-spark:nth-child(3n){background:var(--b1);box-shadow:0 0 12px 2px var(--b1)}
+  .dk-ring{display:block;position:fixed;left:0;top:0;width:90px;height:90px;margin:-45px 0 0 -45px;border-radius:50%;pointer-events:none;z-index:65;border:2px solid var(--cyan);box-shadow:0 0 30px color-mix(in srgb,var(--cyan) 60%,transparent),inset 0 0 24px color-mix(in srgb,var(--b1) 40%,transparent)}
+
+  @media (max-height:640px){
+    .dock .dk-brand{display:none}
+    .app .side.dock a.dk-i,.app .side.dock a.dk-new{height:40px}.app .side.dock a.dk-i .ic,.app .side.dock a.dk-new .ic{width:46px;height:40px}
+    .dock .dk-hi{--hh:40px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .dock .dk-pill,.dock .dk-ws,.dock .dk-hi,.dk-veil,.dock .dk-who,.dock .dk-i .t,.dock .dk-new .t,.dock .dk-brand .t{transition-duration:.01ms!important;transition-delay:0s!important}
+    .dock .dk-pill::before,.dock:not([data-state=open]) .dk-i.on .ic{animation:none}
+  }
+}
+.focus .app .side.dock,.focus .dk-veil{display:none!important}
+.focus .app .main{margin-left:0}
+@media print{.dk-veil,.dk-spark,.dk-ring{display:none!important}.app .main{margin-left:0}}
+
+/* interviewers who sit on a board */
+.iv-board{position:absolute;left:.6rem;top:.6rem;z-index:2;white-space:nowrap;padding:.2rem .55rem;border-radius:99px;font:650 .66rem/1 var(--ui);letter-spacing:.1em;text-transform:uppercase;color:#fff;background:linear-gradient(110deg,#1f2a5c,var(--b1));box-shadow:0 6px 16px -6px rgba(13,21,48,.6),inset 0 0 0 1px rgba(255,255,255,.25)}

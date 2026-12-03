@@ -248,3 +248,11 @@ html[data-theme="dark"] body .rm .rm-theme .sun{display:block}html[data-theme="d
   .rw-vf[data-state="locked"] .rw-ripple{display:none}
   .rw-chk[data-state="pending"] .rw-st{border-top-color:var(--g-acc)}
 }
+
+/* the panel gets ready in the lobby: waiting, present, could not join */
+.rw-av.wait{filter:grayscale(1);opacity:.75;border-style:dashed;animation:rw-wait 1.3s ease-in-out infinite}
+.rw-av.wait small::after{content:" · joining…"}
+.rw-av.present small::after{content:" · here";color:var(--g-amber)}
+.rw-av.absent{filter:grayscale(1);opacity:.35;text-decoration:line-through}
+@keyframes rw-wait{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--g-amber) 0%,transparent)}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--g-amber) 22%,transparent)}}
+@media (prefers-reduced-motion:reduce){.rw-av.wait{animation:none}}

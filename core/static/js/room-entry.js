@@ -128,7 +128,8 @@
     R("rw-scroll").scrollTop = 0; requestAnimationFrame(fit);
     if (n === 1) startScan();
     if (n === 2) { resetBaseline(); syncOpts(); }
-    if (n === 3) { resetBaseline(); renderSummary(); }
+    if (prev === 3 && n !== 3) unprepare();
+    if (n === 3) { resetBaseline(); renderSummary(); prepare(); }
   }
 
   /* ---------- step 1: camera and microphone ---------- */
@@ -313,37 +314,50 @@
       li(on("liveconsent"), on("liveconsent") ? "Live voice interviewer" : "Standard interview voice")];
     R("rw-sum").innerHTML = items.join("");
   }
-  function joinAnim() {
-    const avs = qa("#rw-av .rw-av", gate), logs = qa("#rw-joinlog li", gate), step = calm() ? 120 : 520;
-    R("rw-h4").textContent = "Your panel is joining"; R("rw-lead4").textContent = "Taking your seat in the room.";
-    R("rw-pcap").textContent = "Joining the room";
-    avs.forEach((a, i) => setTimeout(() => { a.classList.add("present"); if (logs[i]) logs[i].classList.add("on"); if (i === avs.length - 1) R("rw-pcap").textContent = "Everyone is here"; }, 250 + i * step));
-    const total = 250 + Math.max(0, avs.length - 1) * step + (calm() ? 150 : 700);
-    return sleep(total).then(() => { G.joined = true; const q2 = G.queue.splice(0); q2.forEach(f => f()); });
+  /* The panel is made ready BEFORE Enter: each interviewer shows as present only once they are really there (for the live voice, once their connection is up).
+     Enter stays disabled until then, so nobody joins after the candidate is already in the room. */
+  function resetPanelUI() { qa("#rw-av .rw-av", gate).forEach(a => a.classList.remove("present", "wait", "absent")); qa("#rw-joinlog li", gate).forEach(l => l.classList.remove("on")); }
+  function setEnter(ok, label) { const b = R("rw-enter"); b.disabled = !ok; b.classList.toggle("busy", !ok); q(".rw-l", b).textContent = label; }
+  function unprepare() { if (G.entering) return; if (G.prep && G.prep.live && typeof Live !== "undefined" && Live.discard) Live.discard(); G.prep = null; resetPanelUI(); gate.classList.remove("is-prep"); R("rw-h4").textContent = "Your panel is ready for you"; setEnter(true, "Enter the interview"); }
+  function prepare() {
+    if (G.prep || G.entering) return;
+    const avs = qa("#rw-av .rw-av", gate), cb = byId("liveconsent"), live = !!(cb && cb.checked && !G.noMic && typeof Live !== "undefined" && Live.prepare && hasStream());
+    const rec = G.prep = { live, done: false }, step = calm() ? 60 : 260;
+    const lead = R("rw-lead4"), cap = R("rw-pcap"), h = R("rw-h4");
+    gate.classList.add("is-prep"); resetPanelUI(); setEnter(false, "Getting the panel ready…");
+    h.textContent = "Your panel is getting ready"; lead.textContent = "The interviewers are taking their seats. You can enter as soon as everyone is here."; cap.textContent = "Interviewers are joining";
+    const finish = (note) => {
+      if (G.prep !== rec) return; rec.done = true; h.textContent = "Your panel is ready for you";
+      lead.textContent = note || "Everyone is in the room. Here is what you set up. You can still go back and change anything.";
+      cap.textContent = qa("#rw-av .rw-av.present", gate).length > 1 ? "Everyone is here" : "Your interviewer is here"; setEnter(true, "Enter the interview"); say("Your panel is ready. You can enter the interview.");
+    };
+    const standard = note => { avs.forEach((a, i) => setTimeout(() => { if (G.prep === rec) { a.classList.remove("wait", "absent"); a.classList.add("present"); } }, 120 + i * step)); setTimeout(() => finish(note), 200 + avs.length * step); };
+    if (!live) { standard(); return; }
+    avs.forEach(a => a.classList.add("wait"));
+    const idx = id => (typeof PANEL_ALL !== "undefined" ? PANEL_ALL : []).findIndex(p => p.id === id);
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("The live voice took too long to connect.")), 22000));
+    Promise.race([Live.prepare((id, ok) => { const a = avs[idx(id)]; if (!a || G.prep !== rec) return; a.classList.remove("wait"); a.classList.add(ok ? "present" : "absent"); }), timeout])
+      .then(() => finish())
+      .catch(e => { if (G.prep !== rec) return; console.warn("room-entry: live panel not ready", e); try { Live.discard(); } catch (x) { } rec.live = false;
+        standard("The live voice is not available right now, so this will be the standard interview. You can still enter.");
+        const cb2 = byId("liveconsent"); if (cb2) { cb2.checked = false; cb2.dispatchEvent(new Event("change", { bubbles: true })); } renderSummary(); });
   }
   async function enter() {
-    if (G.entering) return; G.entering = true; clearTimeout(G.auto); stopScan(); resetBaseline();
-    const b = R("rw-enter"); b.disabled = true; b.classList.add("busy"); q(".rw-l", b).textContent = "Joining…";
-    qa("#rw-back4", gate).forEach(x => x.disabled = true);
-    gate.classList.add("is-joining"); say("Joining the interview.");
-    const anim = joinAnim();
+    if (G.entering || (G.prep && !G.prep.done)) return; G.entering = true; clearTimeout(G.auto); stopScan(); resetBaseline();
+    setEnter(false, "Entering…"); qa("#rw-back4", gate).forEach(x => x.disabled = true); say("Entering the interview.");
     try { await begin(); }   /* the original join: full screen, panel, camera tracking, recording. Called straight from the click so browsers allow full screen. */
-    catch (e) { failJoin(e); return; }
-    await anim;
+    catch (e) { failJoin(e); }
   }
   function failJoin(e) {
-    console.warn("room-entry: join failed", e); G.entering = false; G.joined = false; G.queue = [];
-    gate.classList.remove("is-joining"); const b = R("rw-enter"); b.disabled = false; b.classList.remove("busy"); q(".rw-l", b).textContent = "Try again";
+    console.warn("room-entry: join failed", e); G.entering = false; setEnter(true, "Try again");
     qa("#rw-back4", gate).forEach(x => x.disabled = false); R("rw-h4").textContent = "We could not start the interview"; R("rw-lead4").textContent = "Check your connection and press Try again.";
-    qa("#rw-av .rw-av", gate).forEach(a => a.classList.remove("present"));
   }
-  /* begin() starts the 3-2-1 countdown by calling rwCountdown(). While the gate is up, hold that call until the panel has "joined", then let the gate lift away as the countdown rises. */
+  /* begin() starts the 3-2-1 countdown by calling rwCountdown(). The panel is already in the room, so the gate lifts away as the countdown rises. */
   if (typeof window.rwCountdown === "function") {
     const orig = window.rwCountdown;
     window.rwCountdown = function (o) {
       if (!G.entering || !document.body.contains(gate)) return orig(o);
-      const run = () => { leave(); orig(o); };
-      if (G.joined) run(); else G.queue.push(run);
+      leave(); orig(o);
     };
   }
   function leave() {

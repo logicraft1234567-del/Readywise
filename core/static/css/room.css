@@ -236,3 +236,9 @@ body.in-room .rm-live{height:100dvh;min-height:0}
 .rs-lock{border-color:var(--bad)}
 .rs-row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.35rem}.rs-row .field{flex:1;min-width:10rem}
 .rm-opts label[hidden],#setup label[hidden]{display:none}
+
+/* the ending screen when the report could not be made: plain words and a way out, never a loop */
+#rm-end.err .dots{display:none}
+#rm-end.err .orb{animation:none;opacity:.55;filter:grayscale(.6)}
+#rm-end.err p{animation:none;max-width:34rem;line-height:1.5;color:var(--ink,#16203A)}
+.rm-end-act{display:flex;gap:.6rem;flex-wrap:wrap;justify-content:center;margin-top:.9rem}

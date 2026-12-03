@@ -1,11 +1,12 @@
 """Background jobs. With REDIS_URL set they run on Celery workers. Without it, research runs in a background thread (so the page can show live progress)
 and everything else runs inline."""
-import threading, time
+import threading, time, logging
 from celery import shared_task
 from django.db import connection
 from django.conf import settings
 from .models import Workspace, Session
 from .services import agents, logic, panelplan, ai
+log = logging.getLogger(__name__)
 
 def _tracked(ws_id, fn):
     ws = Workspace.objects.get(pk=ws_id); Workspace.objects.filter(pk=ws_id).update(job_state="running", job_error="")
@@ -64,7 +65,13 @@ def finalize_task(sid, frames, camera=None):
                 try: ev, notes = pre[1].result(timeout=75)
                 except Exception: ev = notes = None
             if ev is None:
-                with ai.patient(60): ev, notes = agents.evaluate(s)
+                for attempt in (1, 2):   # a provider hiccup gets one more try before the evaluation is reported as failed
+                    try:
+                        with ai.patient(60): ev, notes = agents.evaluate(s)
+                        break
+                    except Exception:
+                        if attempt == 2: raise
+                        time.sleep(2)
         if th: th.join(timeout=3)
         v = vis.get("v")
         if v: s.vision = v
@@ -73,8 +80,13 @@ def finalize_task(sid, frames, camera=None):
         if ev is not None:
             try: logic.update_memory(s.workspace.user, ev.scores, notes, (ev.breakdown or {}).get("confidence")); logic.adjust_plan(s.workspace); panelplan.adapt_after_session(s.workspace)
             except Exception: pass
-    except Exception:
-        Session.objects.filter(pk=sid).update(status="error"); raise
+    except Exception as e:
+        log.exception("evaluation failed for session %s", sid)
+        try:
+            a = dict(Session.objects.get(pk=sid).assessment or {}); a["eval_error"] = f"{type(e).__name__}: {str(e)[:240]}"   # kept so the report can say why
+            Session.objects.filter(pk=sid).update(status="error", assessment=a)
+        except Exception: Session.objects.filter(pk=sid).update(status="error")
+        raise
 
 def _in_thread(task, args):
     def go():
