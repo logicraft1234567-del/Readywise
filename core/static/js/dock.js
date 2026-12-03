@@ -43,38 +43,19 @@
     const go = () => {
       state = "idle"; dock.dataset.state = "idle"; if (tl) { tl.kill(); tl = null; }
       rows.forEach(r => r.style.removeProperty("--m")); if (nav) nav.classList.remove("hov");
-      if (window.gsap) gsap.set(dock.querySelectorAll(".ic,.ch,.dk-brand img,.dk-pill"), { clearProps: "all" });
+      if (window.gsap) gsap.set(dock.querySelectorAll(".ic,.t,.dk-who,.dk-brand img,.dk-pill"), { clearProps: "all" });
     };
-    if (now) go(); else closeT = setTimeout(go, 240);
+    if (now) go(); else closeT = setTimeout(go, 100);
   }
 
   function play() {
     if (calmQ.matches || !window.gsap) return;
     if (tl) tl.kill();
-    const icons = dock.querySelectorAll(".dk-i .ic,.dk-new .ic"), logo = dock.querySelector(".dk-brand img");
-    tl = gsap.timeline();
-    tl.fromTo(pills, { scaleY: .9 }, { scaleY: 1, duration: 1.25, ease: "elastic.out(1,.36)", stagger: .07, transformOrigin: "left center", clearProps: "scale" }, 0)
-      .fromTo(icons, { rotation: -230, scale: .05 }, { rotation: 0, scale: 1, duration: 1.05, ease: "elastic.out(1,.48)", stagger: .042 }, .04)
-      .fromTo(dock.querySelectorAll(".dk-who,.dk-ws"), { x: -18 }, { x: 0, duration: .7, ease: "back.out(1.8)", stagger: .08, clearProps: "x" }, .25);
-    dock.querySelectorAll(".dk-i .t,.dk-new .t,.dk-brand .t").forEach((t, i) => {   // each label rises letter by letter, row after row
-      const cs = t.querySelectorAll(".ch"); if (!cs.length) return;
-      tl.fromTo(cs, { yPercent: 130, opacity: 0, rotationX: -85, filter: "blur(7px)" }, { yPercent: 0, opacity: 1, rotationX: 0, filter: "blur(0px)", duration: .55, ease: "back.out(2.2)", stagger: .014, clearProps: "filter" }, .1 + i * .045);
-    });
-    if (logo) tl.fromTo(logo, { rotation: -360, scale: .3 }, { rotation: 0, scale: 1, duration: 1, ease: "back.out(1.9)" }, 0);
-    shock(); sparks();
-  }
-  function shock() {
-    const r = D.createElement("i"); r.className = "dk-ring"; D.body.appendChild(r);
-    gsap.fromTo(r, { x: 20, y: clamp(my || innerHeight / 2, 60, innerHeight - 60), scale: .1, opacity: .75 }, { scale: 9, opacity: 0, duration: 1.05, ease: "power3.out", onComplete: () => r.remove() });
-  }
-  function sparks() {
-    const b = (nav || dock).getBoundingClientRect(), n = 18;
-    for (let i = 0; i < n; i++) {
-      const s = D.createElement("i"); s.className = "dk-spark"; D.body.appendChild(s);
-      const y0 = b.top + b.height * (.1 + Math.random() * .8), ang = (Math.random() - .5) * 2.2, dist = 70 + Math.random() * 230;
-      gsap.fromTo(s, { x: b.left + 24, y: y0, scale: .5 + Math.random() * 1.3, opacity: 1 },
-        { x: b.left + 24 + Math.cos(ang) * dist, y: y0 + Math.sin(ang) * dist * .8, scale: 0, opacity: 0, duration: .75 + Math.random() * .7, ease: "power3.out", delay: Math.random() * .12, onComplete: () => s.remove() });
-    }
+    /* short and light: only transform/opacity, no blur filters, no particles */
+    const icons = dock.querySelectorAll(".dk-i .ic,.dk-new .ic"), labels = dock.querySelectorAll(".dk-i .t,.dk-new .t,.dk-brand .t,.dk-who");
+    tl = gsap.timeline({ defaults: { overwrite: "auto" } });
+    tl.fromTo(icons, { scale: .7 }, { scale: 1, duration: .22, ease: "back.out(2)", stagger: .012, clearProps: "scale" }, 0)
+      .fromTo(labels, { x: -8 }, { x: 0, duration: .22, ease: "power2.out", stagger: .01, clearProps: "x" }, .03);
   }
 
   /* ---------- while open: pointer-following effects ---------- */
@@ -92,16 +73,16 @@
     if (!mqD.matches || e.pointerType === "touch" || !fine.matches) return;
     mx = e.clientX; my = e.clientY; lastEv = e;
     if (state === "open") {
-      if (mx > navRight() + 70) { if (!closeT) closeT = setTimeout(() => { closeT = 0; if (mx > navRight() + 70) close(); }, 260); }
+      if (mx > navRight() + 70) { if (!closeT) closeT = setTimeout(() => { closeT = 0; if (mx > navRight() + 70) close(); }, 120); }
       else { clearTimeout(closeT); closeT = 0; }
       if (!fxRaf) fxRaf = requestAnimationFrame(fx);
       return;
     }
     setProx(clamp(1 - (mx - 30) / 160, 0, 1));
-    if (mx <= 34) { if (!dwellT) dwellT = setTimeout(() => { dwellT = 0; if (mx <= 44) open(); }, 70); }
+    if (mx <= 34) { if (!dwellT) dwellT = setTimeout(() => { dwellT = 0; if (mx <= 44) open(); }, 20); }
     else if (dwellT) { clearTimeout(dwellT); dwellT = 0; }
   }, { passive: true });
-  pills.forEach(p => p.addEventListener("pointerenter", e => { if (e.pointerType === "touch" || !fine.matches) return; clearTimeout(enterT); enterT = setTimeout(open, 60); }));
+  pills.forEach(p => p.addEventListener("pointerenter", e => { if (e.pointerType === "touch" || !fine.matches) return; clearTimeout(enterT); enterT = setTimeout(open, 0); }));
   D.documentElement.addEventListener("mouseleave", () => { setProx(0); close(); });
   addEventListener("blur", () => { setProx(0); close(true); });
 
