@@ -1,5 +1,5 @@
 """ReadyWise decides who sits on the panel, how hard it is and the session mode. The panel SIZE comes from the research first (the real process for this
-organisation and role: one visa officer, a three-person panel, a founder and a CTO...). Only when the research cannot say does the candidate get to choose
+organisation and role: one visa officer, a five-person board, a founder and a CTO...). Only when the research cannot say does the candidate get to choose
 1 to 5 interviewers; even then ReadyWise picks WHICH interviewers from the available ones, by fit with the role."""
 import re
 from django.db.models import Q
@@ -22,7 +22,7 @@ def _apply(ws, ivs, difficulty, rationale, source, extra=None):
     ws.allocation = dict({"size": len(ivs), "difficulty": difficulty, "rationale": rationale, "source": source}, **(extra or {})); ws.save()
 
 def research_size(ws):
-    """The panel size the research found for the real process (1 to 3), or None when it did not find one."""
+    """The panel size the research found for the real process (1 to 5), or None when it did not find one."""
     pn = (ws.research or {}).get("panel") if isinstance(ws.research, dict) else None
     if not isinstance(pn, dict): return None
     try: n = int(pn.get("count"))

@@ -14,7 +14,7 @@ from ..models import Finding, Profile
 
 STATUS = ("confirmed", "candidate_reported", "inferred")
 BUDGET_ANGLE, BUDGET_EVIDENCE = 40, 60   # seconds a web angle / the forums and videos may take before the research moves on without it
-WORKERS = 5  # parallel searches; the research keys rotate underneath (kept low: Groq counts tokens per minute across all requests)
+WORKERS = 8  # parallel searches; the research keys rotate underneath (kept low: Groq counts tokens per minute across all requests)
 SOCIAL = ("linkedin.com", "facebook.com", "x.com", "twitter.com", "tiktok.com", "instagram.com")  # pages we cannot read without logging in
 
 def _status(v, hint=""):
@@ -71,7 +71,7 @@ def _fill(template, ws): return template.replace("{company}", ws.company or ws.t
 
 def _angle_prompt(ws, ctx, lang, step):
     return (f"You are the research agent for a {kinds.profile(ws.kind)['label'].lower()} interview. Search the web for this one angle and write concise notes.\n{ctx}\n"
-            f"ANGLE: {step['label']}. {step['ask']}\nWrite 5 to 8 bullet notes, 300 words at most. {RULES}\nWrite in {lang}.")
+            f"ANGLE: {step['label']}. {step['ask']}\nSearch from several different angles and wording, cross-check at least three sources, and write 8 to 12 bullet notes, 450 words at most. {RULES}\nWrite in {lang}.")
 
 def _forum_prompt(ws, ctx, lang):
     e = kinds.profile(ws.kind)["evidence"]
@@ -79,7 +79,7 @@ def _forum_prompt(ws, ctx, lang):
             f"Look in: {e['where']}. Useful searches: {_fill(e['video'], ws)}.\n"
             "Collect: the stages and format they describe, the actual questions they were asked, how long it took, what impressed or hurt them, surprises and tips. Say whether each account is first-hand ('I interviewed') or second-hand, and its date. "
             "When several independent accounts agree, say how many. Ignore salary guesses. Never include usernames or personal details of private individuals.\n"
-            f"Write 6 to 10 bullet notes, 350 words at most. {RULES}\nWrite in {lang}.")
+            f"Search several communities (Reddit, Glassdoor, Blind, The Student Room, Quora, Medium, niche forums, review sites) and write 10 to 14 bullet notes, 500 words at most. {RULES}\nWrite in {lang}.")
 
 def _video_prompt(ws, ctx):
     e = kinds.profile(ws.kind)["evidence"]
@@ -111,6 +111,9 @@ def _fetch_all(urls):
     with ThreadPoolExecutor(max_workers=4) as ex: return list(ex.map(evidence.fetch_text, urls))
 
 def _task_angle(ws, ctx, lang, step):
+    text, src = _search(_angle_prompt(ws, ctx, lang, step)); return {"text": text, "sources": src}
+
+def _task_extra(ws, ctx, lang, step):
     text, src = _search(_angle_prompt(ws, ctx, lang, step)); return {"text": text, "sources": src}
 
 def _task_forums(ws, ctx, lang):
@@ -167,7 +170,7 @@ def _task_videos(ws, ctx, lang):
     if ids and not heard_ids: body += "\n\n(No transcript could be read for these videos, so only their titles are known.)"
     return {"text": body, "sources": src}
 
-def _notes_body(notes, per=2600, total=20000):
+def _notes_body(notes, per=2800, total=26000):
     return "\n\n".join(f"### {lab}\n{txt[:per]}" for lab, txt in notes)[:total]
 
 _RULES = ("Rules: base everything on the notes and what the candidate told us; do not invent facts, figures or sources. Mark \"confirmed\" only for official sources, \"candidate_reported\" for forums, reviews, videos or anonymous reports, otherwise \"inferred\". "
@@ -183,7 +186,7 @@ def _synth_prompt(ws, ctx, lang, notes, sc=1.0, short=False):
 RESEARCH NOTES BY ANGLE (official facts, then what real candidates report in forums, reviews and videos):
 {_notes_body(notes, int(2600 * sc), int(20000 * sc))}
 {_RULES} Write in {lang}.{SHORT if short else ""}
-SECTIONS (4 to 6 items each, use exactly these keys, cover every section):
+SECTIONS (5 to 8 items each, use exactly these keys, cover every section):
 {secs}
 JSON shape: {{"role_level": "entry|mid|senior|executive", "competitiveness": "low|medium|high", "summary": "three sentences",
 "key_numbers": [{{"label": str, "value": str, "year": str, "status": "confirmed|candidate_reported|inferred", "source": str}}],
@@ -191,7 +194,7 @@ JSON shape: {{"role_level": "entry|mid|senior|executive", "competitiveness": "lo
 "topics": [{{"label": str, "importance": 1-10, "status": "confirmed|candidate_reported|inferred"}}],
 "category_weights": {{"technical":0-10,"system_design":0-10,"communication":0-10,"behavioural":0-10,"strategic":0-10,"company":0-10}},
 "sections": [{{"key": str, "title": str, "items": [{{"point": str, "status": "confirmed|candidate_reported|inferred", "source": str, "seen_in": int}}]}}]}}
-Give 6 to 10 topics and up to 8 key_numbers (the hard figures a candidate should know: market size, funding, headcount, revenue, pass rates, salary bands, deadlines, whichever apply)."""
+Give 8 to 12 topics and up to 12 key_numbers (the hard figures a candidate should know: market size, funding, headcount, revenue, pass rates, salary bands, deadlines, whichever apply)."""
 
 def _synth_prompt2(ws, ctx, lang, notes, sc=1.0, short=False):
     """Part 2: what to expect and how to prepare, plus the system's own decision about a hands-on task."""
@@ -206,7 +209,7 @@ RESEARCH NOTES BY ANGLE:
 JSON shape: {{"findings": [{{"claim": str, "kind": "confirmed|candidate_reported|inferred", "confidence": "low|medium|high", "relevance": str, "source_hint": str, "source_date": str, "source_url": "full URL or empty", "source_title": str, "entity": "the company or product the source is about", "entity_domain": "its domain", "entity_description": "one line on what it does"}}],
 "likely_questions": [{{"q": str, "why": "why they ask it", "strong": "what a strong answer contains, under 30 words", "seen_in": int, "origin": "official|forum|video|inferred"}}],
 "questions_to_ask": [str], {task},
-"panel": {{"found": true|false, "count": 1-3, "roles": [str], "why": "one sentence naming the evidence", "status": "confirmed|candidate_reported|inferred"}},
+"panel": {{"found": true|false, "count": 1-5, "roles": [str], "why": "one sentence naming the evidence", "status": "confirmed|candidate_reported|inferred"}},
 "required_documents": [{{"key": "short_snake_case", "label": "e.g. Bank statements of your sponsor", "why": "why the interviewers need it", "must": true|false}}]}}
 "panel": how many people actually interview a candidate in this real process (a visa interview is one consular officer; a scholarship is often a panel of 3; a startup is often a founder plus one engineer). Set "found": false and leave "count" out if the notes do not say; never guess a number. "roles" are the job titles of those people.
 "required_documents": the documents or evidence a real interviewer for THIS process expects the candidate to have prepared and to be able to cite (for a student visa: admission letter or I-20, proof of funds, sponsor letter, passport, academic transcripts, proof of ties; for an investor pitch: financial model, cap table). Up to 8, only what the notes support or the process obviously requires, most important first. Do not list the CV, the job description or the pitch deck if they were already given above.
@@ -261,7 +264,7 @@ def _clean(d, ws):
     pn = d.get("panel") if isinstance(d.get("panel"), dict) else {}
     try: pc = int(pn.get("count"))
     except (TypeError, ValueError): pc = 0
-    panel = {"found": bool(pn.get("found", True)) and 1 <= pc <= 3, "count": pc if 1 <= pc <= 3 else None, "roles": [str(x)[:60] for x in (pn.get("roles") or []) if x][:4], "why": str(pn.get("why", ""))[:240], "status": _status(pn.get("status"))}
+    panel = {"found": bool(pn.get("found", True)) and 1 <= pc <= 5, "count": pc if 1 <= pc <= 5 else None, "roles": [str(x)[:60] for x in (pn.get("roles") or []) if x][:4], "why": str(pn.get("why", ""))[:240], "status": _status(pn.get("status"))}
     rd, seen_k = [], set()
     for x in d.get("required_documents", []) if isinstance(d.get("required_documents"), list) else []:
         if not isinstance(x, dict) or not x.get("label"): continue
@@ -308,6 +311,7 @@ def run(ws, progress=None):
     """progress(step, steps, found, done, active) is called as work starts and finishes, so the page can show real progress."""
     k = kinds.profile(ws.kind); labels = kinds.research_steps(ws.kind); n = len(k["plan"]); ctx, lang = _ctx(ws), _lang(ws)
     tasks = [(n, labels[n], lambda: _task_forums(ws, ctx, lang)), (n + 1, labels[n + 1], lambda: _task_videos(ws, ctx, lang))] + \
+            [(n + 2 + j, st["label"], (lambda st=st: _task_extra(ws, ctx, lang, st))) for j, st in enumerate(kinds.EXTRA_STEPS)] + \
             [(i, st["label"], (lambda st=st: _task_angle(ws, ctx, lang, st))) for i, st in enumerate(k["plan"])]  # the slow evidence tasks start first
     sig = _sig(ws, ctx); results = dict(_cached(ws, sig)); done, found, errors = set(results), [], []; total = len(tasks)   # angles finished in an earlier attempt are reused, not searched (and paid for) again
     for r in results.values():
@@ -369,7 +373,7 @@ def run(ws, progress=None):
     ws.findings.all().delete()
     from . import agents
     prof = agents.identity_of(ws)
-    for f in d.get("findings", [])[:20]:
+    for f in d.get("findings", [])[:30]:
         if isinstance(f, dict): Finding.objects.create(workspace=ws, **_finding(f, date.today().year, prof))
     d["identity"] = {"name": prof.get("name"), "status": prof.get("status"), "confidence": ident.confidence(prof), "entity_type": prof.get("entity_type"), "signals": prof.get("signals", []),
                      "note": "" if prof.get("status") == ident.VERIFIED else "The exact company or project could not be verified from what was supplied. Add its website, repository or hackathon submission link so research is attached to the right entity."}
@@ -377,7 +381,7 @@ def run(ws, progress=None):
     sources.sort(key=lambda s: {"official": 0, "web": 1, "community": 2}.get(s["tier"], 1))  # most trustworthy first
     d["coverage"] = {"sources": len(sources), "official": sum(1 for s in sources if s["tier"] == "official"), "community": sum(1 for s in sources if s["tier"] == "community" and not s.get("video")),
                      "videos": sum(1 for s in sources if s.get("video")), "heard": sum(1 for s in sources if s.get("heard")), "pages_read": sum(1 for s in sources if s.get("read")), "angles_failed": len(errors)}
-    ws.research = d; ws.sources = [dict(s, retrieved=str(date.today())) for s in sources[:30]]; ws.researched_at = timezone.now(); ws.research_cache = {}
+    ws.research = d; ws.sources = [dict(s, retrieved=str(date.today())) for s in sources[:45]]; ws.researched_at = timezone.now(); ws.research_cache = {}
     ws.save(update_fields=["research", "sources", "researched_at", "research_cache"])  # only these fields: the job state and progress are updated separately while this runs
     if progress: progress(step=total + 1, steps=labels, found=found[:14], done=list(range(total + 1)), active=[total + 1])
     try: panelplan.allocate(ws, use_ai=True)  # the system picks the panel and difficulty from the research

@@ -212,11 +212,12 @@ def _call(prompt, max_tokens=4500, temperature=0.25):
     return ai.parse_json(text)
 
 
-def run_independent(rubric, kind, tr, transcript, notes, first_raw, seed=0):
+def run_independent(rubric, kind, tr, transcript, notes, first_raw, seed=0, on_phase=None):
     """Pass A's raw output in, the merged criterion evaluations and a review record out. Passes B and C are separate model calls with a different criterion order and
     no sight of earlier scores. Failures of B or C are recorded, never hidden, and never turn into scores."""
     ev_a = dedupe_evidence(rubric, clean_pass(first_raw, rubric, tr)); review = {"passes": 1, "agreement": None, "disputed": [], "needs_human_review": False, "errors": []}
     if not (needs_second_pass(kind, ev_a) or near_critical(rubric, ev_a)): return ev_a, review
+    if on_phase: on_phase("second", look=2)   # the ending screen shows that an independent second look is being made
     try:
         ev_b = dedupe_evidence(rubric, clean_pass(_call(pass_b_prompt(rubric, transcript, notes, seed), 3500, 0.3), rubric, tr)); review["passes"] = 2
     except Exception as e:
@@ -225,6 +226,7 @@ def run_independent(rubric, kind, tr, transcript, notes, first_raw, seed=0):
     if conflicts:
         third = None
         if _cfg("EVAL_TIEBREAK", True):
+            if on_phase: on_phase("second", look=3, disputed=len(conflicts))
             try: third = dedupe_evidence(rubric, clean_pass(_call(pass_c_prompt(rubric, transcript, notes, set(conflicts)), 2500, 0.3), rubric, tr)); review["passes"] = 3
             except Exception as e: log.warning("tiebreak failed: %s", e); review["errors"].append(f"tiebreak failed: {str(e)[:120]}")
         agreed.update(resolve(conflicts, third, ev_a, ev_b)); review["conflicts"] = {k: v for k, v in conflicts.items()}

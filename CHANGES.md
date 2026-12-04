@@ -1,3 +1,32 @@
+# The ending screen now shows what the system is really doing (Dec 4 2026)
+
+- After you close an interview, the ending screen no longer plays one generic orb with messages on a timer. The evaluation writes the phase it is really in (`core/services/progress.py`, stored in the session, no migration) and the screen polls it (`/room/<id>/job/`) and plays the matching animation, with the real numbers:
+  saving what you said (file filling up) -> reading back your N answers (transcript scrolling under a reading beam) -> checking the facts you stated (documents, VERIFIED stamp) -> judging N criteria across N areas (helix) -> verifying every quote is word for word yours (quotes snap onto the transcript, invented ones are rejected) -> independent second look, only when one really happens (panel) -> calculating area scores with the fixed weights (bars and dial) -> writing your feedback.
+- The steps tick off in the real order, each stays on screen long enough to see, a slow step says so, and a failed run restarts the list on Try again. Reduced-motion users get the step list without the canvas. The error screen is unchanged.
+- Files: `services/progress.py` (new), `agents.evaluate`, `grading.run_independent(on_phase=...)`, `views.room_job`, `research-fx.js` (4 new scenes: save, transcript, quotes, score), `room.js`, `room.css`, `room.html`. New tests: `tests/test_end_progress.py` (6 pass).
+- Research keys: `GROQ_RESEARCH_KEYS` in both `.env` and `.env.render` now holds exactly 9 different keys (the 7 you had plus the two from the old `.env.keys`, which is removed). `.env.example` is removed.
+
+# Broader research, live animation per research step, five interviewers everywhere (Dec 4 2026)
+
+## 1. Research is broader
+- Three new angles run for EVERY interview type, in parallel with the rest: latest news and recent changes; blogs, newsletters and long write-ups; official documents, guidelines and PDFs (`kinds.EXTRA_STEPS`, `research._task_extra`).
+- Every angle now cross-checks several sources and returns 8-12 notes (forums 10-14, across Reddit, Glassdoor, Blind, The Student Room, Quora, Medium and niche sites). The briefing has 5-8 items per section, 8-12 topics, up to 12 key numbers, up to 30 findings and 45 saved sources.
+- More research workers run side by side (`WORKERS = 8`). The research can now report a panel of 1 to 5 people.
+
+## 2. Two extra Groq keys
+- Added as `GROQ_RESEARCH_KEY_8` and `GROQ_RESEARCH_KEY_9` in a new `.env.keys` file. `settings.py` now reads `.env` and then `.env.keys`, so your own `.env` is never overwritten. They join the research key pool, and each one is another parallel research worker.
+- On Render: add them to the `GROQ_RESEARCH_KEYS` environment variable (comma separated, together with your existing keys). Do not commit `.env.keys` (it is in `.gitignore`).
+
+## 3. The research screen shows what is being researched, with a different animation for each
+- New `core/static/js/research-fx.js`: a canvas engine with 13 scenes (crawling site network, spinning globe with pings, crowd of voices with speech bubbles, radial video equaliser, glitching news ticker, document stack with a VERIFIED stamp slam, live price chart, orbiting people network, matrix rain that decodes real questions, rival radar, assessment helix, briefing being written, panel table with five seats).
+- `research.js` picks the scene from the step that is running right now (by what the step is doing), switches with a shockwave and glitch when the step changes, cycles scenes when several steps run at once, and flies the real domains found so far through the scene.
+
+## 4. Maximum five interviewers, everywhere
+- Landing page, sign-in page, guide, interviewer library, the guide film (shows five portraits), the live-join badge, the research prompt and the `models.py` note all say five. The "FULL PANEL" prompt now uses the real number of interviewers.
+
+## Tests
+- No new test failures. The 36 tests that fail in this sandbox fail identically on the original v5 zip (they need network, audio or browser pieces that are not here). `tests/test_flow.py` now expects the extra research steps.
+
 # One panel, one interview: memory, up to five interviewers, every assessment tested (Dec 4 2026)
 
 ## 1. The panel remembers the whole conversation (no more "what is your name?" twice, no restart)

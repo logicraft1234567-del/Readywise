@@ -326,7 +326,7 @@ def test_every_type_has_its_own_questions_research_and_animation():
     for k in kinds.ORDER:
         pf = kinds.profile(k); keys = [f["key"] for f in pf["fields"]]
         assert len(keys) == len(set(keys)) and any(f["key"] == "worry" for f in pf["fields"]) and pf["sections"][-1]["key"] == "fit"
-        assert [x["title"] for x in kinds.form_sections(k)][0] == "The opportunity" and len(kinds.research_steps(k)) == 8
+        assert [x["title"] for x in kinds.form_sections(k)][0] == "The opportunity" and len(kinds.research_steps(k)) == 8 + len(kinds.EXTRA_STEPS)
 
 def test_new_interview_wizard_config_has_every_type_one_question_at_a_time(client_in):
     r = client_in.get("/w/new/"); html = r.content.decode(); cfg = r.context["cfg"]

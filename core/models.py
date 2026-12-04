@@ -80,7 +80,7 @@ class Session(models.Model):
     covered = models.JSONField(default=list, blank=True); status = models.CharField(max_length=12, default="open")
     vision = models.JSONField(default=dict, blank=True); recording_url = models.CharField(max_length=400, blank=True)
     challenge = models.JSONField(default=dict, blank=True)  # the hands-on task the panel set in this session, if any
-    panel_ids = models.JSONField(default=list, blank=True)  # interviewer ids the candidate chose for this session (1 to 3); empty = the workspace panel
+    panel_ids = models.JSONField(default=list, blank=True)  # interviewer ids the candidate chose for this session (1 to 5); empty = the workspace panel
     agenda = models.JSONField(default=list, blank=True)     # the panel's shared plan: who covers which area, in what order, how many attempts were made
     assessment = models.JSONField(default=dict, blank=True)  # the private assessment record: role rubric, evidence per competency, objectives done, a short log per answer (never shown to the candidate)
     stages = models.JSONField(default=list, blank=True)     # the assessment stages of this interview (services/assessments.py): label, kind, minutes, start and end on the interview clock

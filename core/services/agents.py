@@ -3,7 +3,7 @@ import hashlib, json, logging, re
 from datetime import date, timedelta
 from django.utils import timezone
 from django.conf import settings
-from . import ai, kinds, panelplan, factcheck, scoring, environment, assessments, grading
+from . import ai, kinds, panelplan, factcheck, scoring, environment, assessments, grading, progress
 from . import rubric as rb
 from . import identity as ident, findings as fnd, transcript as tsq, questions as qq
 from ..models import *
@@ -624,7 +624,7 @@ Return JSON only: {{"text": str}}"""
     elif not last_c: heard_rule = "There is no candidate answer yet."
     elif unclear: heard_rule = "NO USABLE ANSWER WAS RECEIVED (silence, noise or unclear audio). Say in one short natural sentence that you did not catch that and ask them to say it again. Do not react as if they said something, do not comment on them, do not change the question."
     else: heard_rule = f'THE CANDIDATE\'S LAST ANSWER, exactly as transcribed ({len(last_txt.split())} words): "{last_txt[:1500]}"\nYour reply MUST react to something concrete in that answer (a claim, number, tool, decision or gap). Copy the few words you are reacting to, verbatim, into the "heard" field. Never invent details the candidate did not say.'
-    shape = {1: "SOLO INTERVIEW: you are the only interviewer. Cover every area yourself in a natural one-to-one conversation.", 2: "PAIR: two interviewers who split the areas between them; hand over naturally and never repeat the other's question."}.get(len(panel), "FULL PANEL: three interviewers working from one shared plan; nobody repeats a question or covers another's area.")
+    shape = {1: "SOLO INTERVIEW: you are the only interviewer. Cover every area yourself in a natural one-to-one conversation.", 2: "PAIR: two interviewers who split the areas between them; hand over naturally and never repeat the other's question."}.get(len(panel), "FULL PANEL: " + str(len(panel)) + " interviewers working from one shared plan; nobody repeats a question or covers another's area.")
     prompt = f"""You run a REAL interview as its panel. This is not practice or a mock: the candidate's outcome depends on it. Only one interviewer speaks per turn.
 {ctx(ws)}
 {name_rule(first_name_of(ws.user))}{environment.context_for(sess)}
@@ -751,6 +751,7 @@ def _competency_rows(eng):
 
 def evaluate(sess):
     turns = list(sess.turns.order_by("id")); ws = sess.workspace
+    progress.mark(sess, "read", answers=sum(1 for t in turns if t.role == "candidate"), turns=len(turns))   # the ending screen shows what is really happening
     frozen = frozen_rubric(sess)   # the rubric fixed before the interview; the model can neither see weights it could steer nor change them
     fp = hashlib.sha256("|".join(f"{t.id}:{t.role}:{t.text}" for t in turns).encode()).hexdigest()[:16]   # the same transcript scored against the same frozen rubric is never evaluated twice
     prev = Evaluation.objects.filter(session=sess).first()
@@ -758,6 +759,7 @@ def evaluate(sess):
     ok_turn = lambda t: t.role != "candidate" or tsq.usable(getattr(t, "asr", None))   # a turn the recogniser got wrong is not evidence: its words never reach the evaluator
     tr = "\n".join(f"[turn {t.id} @ {t.offset//60:02d}:{t.offset%60:02d}] {(t.speaker.name if t.speaker else 'CANDIDATE')}: {t.text if ok_turn(t) else tsq.UNRELIABLE_MARK}" for t in turns)
     found = factcheck.all_findings(sess)   # every checked claim, each classified (verified true or false, wrong entity, unverified, ...)
+    progress.mark(sess, "facts", claims=len(found), false=sum(1 for c in found if c.get("classification") == fnd.VERIFIED_FALSE))
     n_bad = sum(1 for t in turns if t.role == "candidate" and not ok_turn(t))
     pol = fnd.penalty_policy(found, ws.kind, ws.position)   # the ONLY route from research to a deduction, shown separately from criterion scores
     fc = "\n".join(f"- [turn {i['turn_id']}] said: \"{i['claim']}\" -> VERIFIED FALSE about the correct entity ({i['severity']}, {i['confidence']} confidence); verified: {i['evidence']} [{i['source_title'] or i['source_url']}]" for i in pol["items"]) or "none"
@@ -784,6 +786,7 @@ Return JSON only: {{"verdict_reason": str, "headline": str, "good": [{{"title": 
 {grading.SHAPE},
 "unverified_claims": [str],
 "observations": [{{"turn_id": int, "tone": "positive|improve", "quote": str, "note": str, "better": str}}]}}"""
+    progress.mark(sess, "judge", areas=len(frozen.get("dimensions") or []), criteria=sum(len(d.get("criteria") or []) for d in (frozen.get("dimensions") or [])))
     text, _ = ai.call(prompt, json_mode=True, temperature=0.25, purpose="interview", max_tokens=5500, effort=getattr(settings, "EVAL_EFFORT", "low"))   # the final judgement gets the strongest reasoning
     d = ai.parse_json(text); d = d if isinstance(d, dict) else {}; off = {t.id: t.offset for t in turns}
     body = {t.id: " ".join(t.text.lower().split()) for t in turns if t.role == "candidate"}
@@ -794,7 +797,9 @@ Return JSON only: {{"verdict_reason": str, "headline": str, "good": [{{"title": 
             obs.append({"turn_id": c["turn_id"], "quote": "", "offset": c["offset"], "tone": "improve", "note": f"Checked against a public source about the same entity: you said \"{c['claim']}\". {c['evidence']}" + (f" ({c['source_title'] or c['source_url']})" if (c["source_title"] or c["source_url"]) else ""), "better": ""})
     obs.sort(key=lambda o: o["offset"])
     tro = grading.Transcript(turns, ok_turn)
-    evals, review = grading.run_independent(frozen, ws.kind, tro, tr, notes, d, grading.seed_for(sess.pk, frozen.get("hash", "")))   # verified criterion evidence; independent second look where the stakes or the evidence call for one
+    progress.mark(sess, "verify", observations=len(obs))
+    evals, review = grading.run_independent(frozen, ws.kind, tro, tr, notes, d, grading.seed_for(sess.pk, frozen.get("hash", "")), on_phase=lambda k, **i: progress.mark(sess, k, **i))   # verified criterion evidence; independent second look where the stakes or the evidence call for one
+    progress.mark(sess, "score", areas=len(frozen.get("dimensions") or []), passes=review.get("passes", 1))
     eng = scoring.compute(frozen, evals, pol, n_bad, review)   # every number below is calculated here; the model never supplies an overall score
     score = eng["overall"]
     idp = identity_of(ws, save=False); eng["identity"] = {"name": idp.get("name"), "status": idp.get("status"), "confidence": ident.confidence(idp), "entity_type": idp.get("entity_type"), "signals": idp.get("signals", [])}
@@ -803,6 +808,7 @@ Return JSON only: {{"verdict_reason": str, "headline": str, "good": [{{"title": 
                    "independent_passes": review.get("passes", 1), "transcript_hash": fp}
     unverified = [_s(x, 200) for x in (d.get("unverified_claims") if isinstance(d.get("unverified_claims"), list) else []) if _s(x, 200)][:8]
     summary = str(d.get("summary", "")); plain = clean_plain(d); comps = _competency_rows(eng)
+    progress.mark(sess, "report", score=int(score) if isinstance(score, (int, float)) else 0)
     ev, _ = Evaluation.objects.update_or_create(session=sess, defaults=dict(scores=scoring.category_scores(eng), summary=summary, observations=obs, overall=score, verdict=verdict_for(score, eng["status"]), breakdown=eng, plain=plain, checks=found, competencies=comps, unverified=unverified,
                                                                           improvements=d.get("improvements", []), strengths=d.get("strengths", []), rubric=frozen, status=eng["status"], engine_version=scoring.ENGINE_VERSION, rubric_version=frozen.get("rubric_version", ""), evaluated_at=timezone.now()))
     return ev, {}

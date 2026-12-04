@@ -15,7 +15,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 function echoLike(t) { if (!current) return false; const w = words(t); if (!w.length) return true; const set = new Set(words(current.text)); return w.length >= 3 && w.filter(x => set.has(x)).length / w.length >= .75; }
 
 /* ---------- setup ---------- */
-PANEL = PANEL_ALL;   // the system picks the panel (1 to 3 interviewers) from the interview type and role
+PANEL = PANEL_ALL;   // the system picks the panel (1 to 5 interviewers) from the interview type and role
 function row(id, state, text) { const r = $(id); r.className = "rm-row" + (state ? " " + state : ""); const t = r.querySelector("span.grow,.grow>span"); if (t) t.textContent = text; }
 
 /* ---------- devices ---------- */
@@ -302,7 +302,6 @@ async function begin() {
 }
 /* ---------- closing the meeting: everyone leaves, then the AI works while an animation plays until the report is ready ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const END_MSGS = ["Reading back through your answers…", "Checking the facts you stated…", "Scoring each area…", "Writing your feedback…", "Almost ready…"];
 let endT = null;
 async function leaveRoom() {   // the interviewers leave one by one, like people leaving a video call
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -312,14 +311,68 @@ async function leaveRoom() {   // the interviewers leave one by one, like people
   }
   await sleep(calm ? 150 : 600);
 }
+/* The ending screen shows what the system is REALLY doing. The evaluation writes its current phase on the server (services/progress.py); the room polls it
+   (/room/<id>/job/) and plays the animation that matches that phase. Each phase stays on screen long enough to be seen, in the order they really happened. */
+const END_STEPS = [
+  { k: "save", label: "Saving what you said", scene: "save", cap: "Saving your interview", text: () => "Saving your transcript and recording…" },
+  { k: "read", label: "Reading back your answers", scene: "transcript", cap: "Reading your answers", text: i => i && i.answers ? "Reading back all " + i.answers + " of your answers, one by one…" : "Reading back through your answers…" },
+  { k: "facts", label: "Checking the facts you stated", scene: "docs", cap: "Checking your facts", text: i => i && i.claims ? "Checking " + i.claims + " fact" + (i.claims === 1 ? "" : "s") + " you stated against public sources…" : "Looking for facts you stated that can be checked…" },
+  { k: "judge", label: "Judging each area", scene: "helix", cap: "Judging every criterion", text: i => i && i.criteria ? "Judging " + i.criteria + " criteria across " + i.areas + " areas, each backed by your own words…" : "Judging each area against the rubric fixed before you started…" },
+  { k: "verify", label: "Verifying every quote", scene: "quotes", cap: "Checking every quote is yours", text: () => "Making sure every quote is word for word what you said. Anything invented is thrown away…" },
+  { k: "second", label: "Independent second look", scene: "panel", cap: "Independent second look", opt: true, text: i => i && i.look === 3 ? "The two reviewers differ on " + (i.disputed || "a few") + " point" + (i.disputed === 1 ? "" : "s") + ". A third review settles it…" : "A second reviewer is scoring on their own, without seeing the first scores…" },
+  { k: "score", label: "Calculating your scores", scene: "score", cap: "Calculating your scores", text: i => i && i.areas ? "Calculating " + i.areas + " area scores with the weights fixed before the interview…" : "Calculating your scores with fixed weights…" },
+  { k: "report", label: "Writing your feedback", scene: "write", cap: "Writing your report", text: () => "Writing your feedback and what to practise next…" }
+];
+const END_IDX = Object.fromEntries(END_STEPS.map((x, i) => [x.k, i]));
+let EFX = null, endQ = [], endIdx = -1, endAt = 0, endPump = null, endSeen = new Set(), endWait = [], endNoteT = null, watchTok = 0;
 function showEnding(title) {
   if ($("rm-end")) return; const o = document.createElement("div"); o.id = "rm-end"; o.setAttribute("role", "status"); o.setAttribute("aria-live", "polite");
-  o.innerHTML = '<div class="orb"><span class="ring"></span><span class="ring r2"></span><span class="core"></span></div><b id="rm-end-h"></b><p id="rm-end-tx"></p><div class="dots"><i></i><i></i><i></i></div>';
-  document.body.appendChild(o); $("rm-end-h").textContent = title || "The interview has ended"; requestAnimationFrame(() => o.classList.add("on"));
-  let i = 0; const tx = $("rm-end-tx"); tx.textContent = "The panel is preparing your report…";
-  clearInterval(endT); endT = setInterval(() => { tx.textContent = END_MSGS[i % END_MSGS.length]; i++; }, 2600);
+  o.innerHTML = '<div class="end-stage" id="rm-end-stage" aria-hidden="true"><canvas id="rm-end-cv" class="end-cv"></canvas><span class="end-hud" id="rm-end-hud"></span></div><div class="orb"><span class="ring"></span><span class="ring r2"></span><span class="core"></span></div><b id="rm-end-h"></b><p id="rm-end-tx"></p>'
+    + '<ol class="end-steps" id="rm-end-steps">' + END_STEPS.map(x => "<li" + (x.opt ? " hidden" : "") + ">" + x.label + "</li>").join("") + '</ol><small class="end-note" id="rm-end-note"></small><div class="dots"><i></i><i></i><i></i></div>';
+  document.body.appendChild(o); $("rm-end-h").textContent = title || "The interview has ended"; requestAnimationFrame(() => { o.classList.add("on"); if (EFX) EFX.size(); });
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (window.RWFX && !calm) { try { o.classList.add("fx"); const hex = (getComputedStyle(document.documentElement).getPropertyValue("--b1") || "").trim(); $("rm-end-stage").style.setProperty("--acc", /^#[\da-f]{6}$/i.test(hex) ? hex : "#8E9DFF"); EFX = RWFX.mount($("rm-end-cv"), $("rm-end-hud")); } catch (e) { EFX = null; o.classList.remove("fx"); } }
+  endReset();
+  clearInterval(endNoteT); endNoteT = setInterval(() => { const n = $("rm-end-note"); if (n) n.textContent = (endIdx >= 0 && !endQ.length && (Date.now() - endAt) / 1000 > 45) ? "This step is taking longer than usual. Nothing is lost." : ""; }, 3000);
 }
-function hideEnding() { clearInterval(endT); const o = $("rm-end"); if (o) { o.classList.remove("on"); setTimeout(() => o.remove(), 500); } }
+function endUI(i, info) {   // show the phase i now: its list line, its sentence (with the real numbers) and its animation
+  const st = END_STEPS[i]; if (!st) return; endIdx = i; endAt = Date.now();
+  const lis = document.querySelectorAll("#rm-end-steps li"); lis.forEach((li, j) => { li.className = li.hidden ? "" : (j < i ? "done" : j === i ? "on" : ""); });
+  endText(st.text(info)); if (EFX) { EFX.data(info || {}); EFX.scene(st.scene, "", null, st.cap); }
+}
+function endPush(key, info) {   // a phase the server reports; shown in order, each for at least a moment
+  if (!(key in END_IDX) || endSeen.has(key)) return; endSeen.add(key);
+  if (END_STEPS[END_IDX[key]].opt) { const li = document.querySelectorAll("#rm-end-steps li")[END_IDX[key]]; if (li) li.hidden = false; }
+  endQ.push({ i: END_IDX[key], info }); endRun();
+}
+function endRun() {
+  if (endPump) return;
+  const step = () => {
+    endPump = null; if (!endQ.length) { endWait.splice(0).forEach(r => r()); return; }
+    const wait = endIdx < 0 ? 0 : Math.max(0, (endQ.length > 2 ? 700 : 1700) - (Date.now() - endAt));
+    endPump = setTimeout(() => { const n = endQ.shift(); endUI(n.i, n.info); endPump = null; step(); }, wait);
+  }; step();
+}
+const endDrained = () => new Promise(r => { if (!endPump && !endQ.length) r(); else endWait.push(r); });
+function endAllDone() { document.querySelectorAll("#rm-end-steps li").forEach(li => { if (!li.hidden) li.className = "done"; }); }
+function endReset() {   // start the list again from "Saving what you said" (first show, and every new evaluation attempt)
+  clearTimeout(endPump); endPump = null; endQ = []; endSeen = new Set(); endIdx = -1; endWait.splice(0).forEach(r => r());
+  document.querySelectorAll("#rm-end-steps li").forEach((li, j) => { li.className = ""; if (END_STEPS[j] && END_STEPS[j].opt) li.hidden = true; });
+  endSeen.add("save"); endUI(0);
+}
+/* Poll the evaluation and feed its real phases to the ending screen. Resolves when the server says the report is ready and the last phase has been shown. */
+async function watchEval(job) {
+  const tok = ++watchTok;
+  for (let n = 0; tok === watchTok; n++) {
+    await sleep(n ? 700 : 300); if (tok !== watchTok) return;
+    const r = await (await fetch(job)).json();
+    if (r.state === "error") throw new Error(r.error || "The job failed.");
+    const p = r.progress || {}, seen = (Array.isArray(p.seen) ? p.seen : []).filter(k => k in END_IDX).sort((a, b) => END_IDX[a] - END_IDX[b]);
+    seen.forEach(k => endPush(k, (p.info || {})[k]));
+    if (r.state === "idle" || r.state === "done") { endPush("report", (p.info || {}).report); return; }
+  }
+}
+function hideEnding() { clearInterval(endT); clearInterval(endNoteT); clearTimeout(endPump); endPump = null; watchTok++; if (EFX) { try { EFX.stop(); } catch (e) { } EFX = null; } const o = $("rm-end"); if (o) { o.classList.remove("on"); setTimeout(() => o.remove(), 500); } }
 function endByUser() { finish(true); }   // End interview: the panel leaves, then the animation plays until the report is ready
 async function finish(byUser, reason) {   // reason: why the interviewer ended it ("finished" or "unprofessional"), empty when the clock or the candidate did
   if (ending) return; ending = true; phase = "idle"; Vis.stop(); const envDone = (typeof Env !== "undefined" && Env.active) ? Env.finish().catch(() => { }) : Promise.resolve(); clearInterval(answerTimer); clearInterval(benchT); stopSpeech(); setSpeaker(null); $("limitbox").textContent = ""; $("live").classList.remove("build");
@@ -347,12 +400,13 @@ async function completeFinish(payload, upload, shown) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       if (!FIN) FIN = await post(`/room/${SID}/finish/`, finishArgs.payload);
-      if (FIN.job) await withTimeout(pollJob(FIN.job, () => { }, 350), 150000);
+      if (FIN.job) { await withTimeout(watchEval(FIN.job), 150000); await endDrained(); }   // the screen follows the real phases of the evaluation
+      endAllDone();
       await Promise.race([finishArgs.upload, new Promise(r => setTimeout(r, 3000))]);
       await finishArgs.shown; $("rm-end").classList.add("done"); await sleep(700); location.href = FIN.url; return;   // the animation always plays to its end before the report opens
     } catch (e) {
       last = e; console.warn("finish attempt " + (attempt + 1) + " failed", e);
-      if (!(e instanceof TypeError || e instanceof SyntaxError || e.slow)) FIN = null;   // the evaluation itself failed: the next try asks for a new one. A dropped connection only polls again.
+      if (!(e instanceof TypeError || e instanceof SyntaxError || e.slow)) { FIN = null; endReset(); }   // the evaluation itself failed: the next try asks for a new one (and its phases start again). A dropped connection only polls again.
       if (e.slow) break;
       if (attempt < 2) { endText("Still working on your report…"); await sleep(2500 * (attempt + 1)); }
     }
@@ -362,11 +416,11 @@ async function completeFinish(payload, upload, shown) {
 function endText(t) { const tx = $("rm-end-tx"); if (tx) { clearInterval(endT); tx.textContent = t; } }
 function endFailed(e) {
   const o = $("rm-end"); if (!o) { location.href = `/report/${SID}/`; return; }
-  clearInterval(endT); o.classList.add("err"); o.setAttribute("role", "alert"); $("rm-end-h").textContent = "Your interview is saved";
+  clearInterval(endT); clearInterval(endNoteT); clearTimeout(endPump); endPump = null; watchTok++; if (EFX) { try { EFX.stop(); } catch (x) { } } o.classList.add("err"); o.setAttribute("role", "alert"); $("rm-end-h").textContent = "Your interview is saved";
   const slow = e && e.slow; $("rm-end-tx").textContent = (slow ? "Your report is taking longer than usual to write. " : "Your report could not be finished just now. ") + "Everything you said is saved, so nothing is lost." + (e && e.message && !slow ? " (" + String(e.message).slice(0, 160) + ")" : "");
   let box = o.querySelector(".rm-end-act"); if (box) box.remove();
   box = document.createElement("div"); box.className = "rm-end-act";
   box.innerHTML = '<button type="button" class="btn solid" id="rm-end-retry">Try again</button><a class="btn" id="rm-end-rep" href="/report/' + SID + '/">Open my report</a><a class="btn" href="/w/' + WSID + '/">Interview page</a>';
-  o.appendChild(box); const rb = $("rm-end-retry"); rb.addEventListener("click", () => { box.remove(); o.classList.remove("err"); o.setAttribute("role", "status"); $("rm-end-h").textContent = "The interview has ended"; endText("Trying again…"); FIN = null; completeFinish(); });
+  o.appendChild(box); const rb = $("rm-end-retry"); rb.addEventListener("click", () => { box.remove(); o.classList.remove("err"); o.setAttribute("role", "status"); $("rm-end-h").textContent = "The interview has ended"; if (EFX) { try { EFX.resume(); EFX.size(); } catch (x) { } } endReset(); endText("Trying again…"); clearInterval(endNoteT); endNoteT = setInterval(() => { const n = $("rm-end-note"); if (n) n.textContent = (endIdx >= 0 && !endQ.length && (Date.now() - endAt) / 1000 > 45) ? "This step is taking longer than usual. Nothing is lost." : ""; }, 3000); FIN = null; completeFinish(); });
   try { rb.focus(); } catch (x) { }
 }

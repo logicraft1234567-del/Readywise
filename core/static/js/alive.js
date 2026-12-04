@@ -85,7 +85,7 @@
       const chips = [
         { x: .01, y: -.15, t: 7.5, dl: 0, h: `<span class="ic">${svg('<path d="M20 6 9 17l-5-5"/>')}</span><span>Sources checked<small>every claim is marked</small></span>` },
         { x: .70, y: -.17, t: 6.5, dl: -2, h: `<span class="ring" style="--p:82"><b>82</b></span><span>Readiness<small>example score</small></span>` },
-        { x: .5, y: 1.03, t: 8, dl: -4, h: `<span class="live"></span><span>Panel is ready<small>3 interviewers</small></span>` }
+        { x: .5, y: 1.03, t: 8, dl: -4, h: `<span class="live"></span><span>Panel is ready<small>up to 5 interviewers</small></span>` }
       ].map(c => { const el = document.createElement("div"); el.className = "av-chip"; el.setAttribute("aria-hidden", "true"); el.innerHTML = c.h; el.style.setProperty("--t", c.t + "s"); el.style.setProperty("--dl", c.dl + "s"); el._c = c; hero.appendChild(el); return el; });
       const place = () => chips.forEach(el => { const c = el._c; el.style.left = (frame.offsetLeft + frame.offsetWidth * c.x) + "px"; el.style.top = (frame.offsetTop + frame.offsetHeight * c.y) + "px"; });
       const show = () => { place(); chips.forEach((el, i) => setTimeout(() => el.classList.add("in"), 2400 + i * 450)); };

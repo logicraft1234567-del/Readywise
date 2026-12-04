@@ -397,10 +397,16 @@ def form_sections(kind):
     return out
 
 EVIDENCE_STEPS = ["Experiences and reviews from people who did this", "Interview videos and transcripts"]
+# Extra breadth for every type: fresh news, long-form write-ups, and the official paperwork. Each is searched on its own, in parallel with the rest.
+EXTRA_STEPS = [
+    P("Latest news and recent changes", "Find the newest news, announcements, rule or policy changes, leadership or programme changes and anything from the last 12 months that changes how this process or organisation works today. Give dates."),
+    P("Blogs, newsletters and long write-ups", "Find long-form articles, blog posts, newsletters, podcasts and coaching write-ups by people who know this organisation, role or process well. Extract the practical lessons, the real questions and the mistakes to avoid."),
+    P("Official documents, guidelines and PDFs", "Find the official documents: guidelines, handbooks, rubrics, FAQs, terms, application packs and PDFs. Extract the exact requirements, criteria, limits, dates and wording that the panel is likely to hold the candidate to."),
+]
 
 def research_steps(kind):
     """Labels shown while researching: the type's own angles, then forums and videos, then the two closing steps every type has."""
-    return [p["label"] for p in profile(kind)["plan"]] + EVIDENCE_STEPS + ["Writing your briefing", "Choosing your interviewers"]
+    return [p["label"] for p in profile(kind)["plan"]] + EVIDENCE_STEPS + [p["label"] for p in EXTRA_STEPS] + ["Writing your briefing", "Choosing your interviewers"]
 
 
 # The new-interview flow asks in three parts: your application, why you chose it, then your documents.

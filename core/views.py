@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import *
 import logging
-from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment, assessments, panelflow
+from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment, assessments, panelflow, progress
 from .services import transcript as tsq, findings as fnd
 from . import jobs
 
@@ -45,7 +45,7 @@ FAQS = [("Is ReadyWise a mock interview website?","No. It is a preparation depar
 # ---------- public ----------
 def guide(request):
     logic.ensure_seed()
-    return render(request, "core/guide.html", {"cast": Interviewer.objects.filter(owner=None)[:3]})
+    return render(request, "core/guide.html", {"cast": Interviewer.objects.filter(owner=None)[:5]})
 
 def landing(request):
     if request.user.is_authenticated: return redirect("dashboard")
@@ -554,6 +554,7 @@ def room_finish(request, pk):
     if not s.ended_at: s.ended_at = timezone.now()
     if d.get("reason") in ("finished", "unprofessional") and not (s.assessment or {}).get("ended_by"):   # the live interviewer ended it itself
         a = dict(s.assessment or {}); a["ended_by"] = d["reason"]; s.assessment = a
+    if s.status == "error": a = dict(s.assessment or {}); a.pop("eval_progress", None); s.assessment = a   # trying again after a failure: the phases start from the beginning
     s.status = "evaluating"; s.save()
     cam = d.get("camera") if isinstance(d.get("camera"), dict) else None
     if cam:  # only plain numbers from the browser are kept
@@ -583,7 +584,7 @@ def ws_job(request, pk):
 @login_required
 def room_job(request, pk):
     s = mine(Session, request, pk); a = s.assessment or {}
-    return JsonResponse({"state": s.status, "url": f"/report/{s.pk}/", "error": "The evaluation did not finish. Your interview is saved and you can run it again." if s.status == "error" else "", "detail": str(a.get("eval_error", ""))[:300] if s.status == "error" else ""})
+    return JsonResponse({"progress": progress.read(s) if s.status == "evaluating" else {}, "state": s.status, "url": f"/report/{s.pk}/", "error": "The evaluation did not finish. Your interview is saved and you can run it again." if s.status == "error" else "", "detail": str(a.get("eval_error", ""))[:300] if s.status == "error" else ""})
 
 @login_required
 @require_POST
@@ -593,7 +594,7 @@ def room_retry_eval(request, pk):
     s = mine(Session, request, pk)
     if not s.ended_at: return JsonResponse({"error": "This interview has not ended yet."}, status=400)
     if s.status == "done" and getattr(s, "evaluation", None): return JsonResponse({"url": f"/report/{s.pk}/", "job": None})
-    a = dict(s.assessment or {}); a.pop("eval_error", None); s.assessment = a; s.status = "evaluating"; s.save()
+    a = dict(s.assessment or {}); a.pop("eval_error", None); a.pop("eval_progress", None); s.assessment = a; s.status = "evaluating"; s.save()   # a new run starts its progress from the beginning
     q = jobs.dispatch(jobs.finalize_task, s.pk, [], None)
     return JsonResponse({"url": f"/report/{s.pk}/", "job": f"/room/{s.pk}/job/" if q else None})
 

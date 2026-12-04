@@ -91,5 +91,5 @@
 <script>
 const PANEL_ALL={{ panel_json|safe }},LIMIT={{ limit }},SID={{ s.pk }},STAGES={{ stages_json|safe }},DUR={{ ws.duration }},NON_EN={% if lang != "English" %}true{% else %}false{% endif %},VMODEL="{% static 'vendor/faceapi/model' %}",REC_LANG="{{ rec_lang }}",WSID={{ ws.pk }};
 </script>
-<script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/room.js' %}"></script><script src="{% static 'js/env.js' %}"></script><script src="{% static 'js/room-entry.js' %}"></script>
+<script src="{% static 'js/live.js' %}"></script><script src="{% static 'js/research-fx.js' %}"></script><script src="{% static 'js/room.js' %}"></script><script src="{% static 'js/env.js' %}"></script><script src="{% static 'js/room-entry.js' %}"></script>
 {% endblock %}
