@@ -2,10 +2,11 @@
 import json, pytest
 from django.contrib.auth.models import User
 from core.models import *
-from core.services import ai, logic, agents, panelplan
+from core.services import ai, logic, agents, panelplan, scoring
+from core.services import rubric as rb
 
-RUBRIC = [{"key": "tech_depth", "name": "Technical depth", "looks_like": "explains why, not just what", "weight": 9},
-          {"key": "ownership", "name": "Personal ownership", "looks_like": "says what I did", "weight": 6},
+RUBRIC = [{"key": "technical_competence", "name": "Technical depth", "looks_like": "explains why, not just what", "weight": 9},
+          {"key": "professionalism", "name": "Personal ownership", "looks_like": "says what I did", "weight": 6},
           {"key": "judgment", "name": "Judgment under uncertainty", "looks_like": "trade-offs with reasons", "weight": 5}]
 
 def mkws(user, **kw):
@@ -19,7 +20,7 @@ def env(db):
 
 def reply(panel, **kw):
     d = {"speaker_id": panel[0].id, "move": "followup", "interject": False, "text": "Why did you pick that design?", "heard": "", "topic": "x", "followup": True, "end": False, "notes": {"claims": [], "gaps": []},
-         "assessment": {"said": "I built the queue", "demonstrates": "built a queue", "evidence": ["built the queue"], "unknown": ["why this design"], "sufficient": False, "competency": "tech_depth", "status": "partial", "contradiction": ""}}
+         "assessment": {"said": "I built the queue", "demonstrates": "built a queue", "evidence": ["built the queue"], "unknown": ["why this design"], "sufficient": False, "competency": "technical_competence", "status": "partial", "contradiction": ""}}
     d.update(kw); return d
 
 def script(monkeypatch, panel, replies, rubric=RUBRIC, log=None):
@@ -27,7 +28,7 @@ def script(monkeypatch, panel, replies, rubric=RUBRIC, log=None):
     q = list(replies); log = log if log is not None else []
     def fake(prompt, system=None, json_mode=False, search=False, temperature=0.8, images=None, purpose="research", **kw):
         log.append(prompt)
-        if "You chair the briefing" in prompt: return json.dumps({"competencies": rubric, "items": [{"owner": panel[0].id, "area": "System design", "competency": "tech_depth", "goal": "g1"}, {"owner": panel[0].id, "area": "Incident handling", "competency": "judgment", "goal": "g2"}, {"owner": panel[0].id, "area": "Team contribution", "competency": "ownership", "goal": "g3"}]}), []
+        if "You chair the briefing" in prompt: return json.dumps({"competencies": rubric, "items": [{"owner": panel[0].id, "area": "System design", "competency": "technical_competence", "goal": "g1"}, {"owner": panel[0].id, "area": "Incident handling", "competency": "judgment", "goal": "g2"}, {"owner": panel[0].id, "area": "Team contribution", "competency": "professionalism", "goal": "g3"}]}), []
         if "at the start of a REAL interview" in prompt: return json.dumps({"text": "Good morning. Tell me about the system you are proudest of."}), []
         r = q.pop(0) if q else reply(panel)
         return (r if isinstance(r, str) else json.dumps(r)), []
@@ -44,7 +45,7 @@ def test_insufficient_answer_gets_a_followup_and_the_record_shows_why(env, monke
     w, s, panel = env; start(s, panel, monkeypatch, [reply(panel)]); answer(s, "We built a queue and it worked well for the team in the end.")
     t, _, _ = agents.next_turn(s, 40); s.refresh_from_db()
     assert t.followup is True and s.agenda[0]["done"] is False                    # stays on the area: the evidence is not there yet
-    c = s.assessment["competencies"]["tech_depth"]
+    c = s.assessment["competencies"]["technical_competence"]
     assert c["status"] == "partial" and c["evidence"] == ["built the queue"] and c["missing"] == ["why this design"] and c["confidence"] == "low"
 
 def test_sufficient_answer_is_not_followed_up(env, monkeypatch, settings):
@@ -76,7 +77,7 @@ def test_contradiction_is_recorded_and_put_to_the_panel_next_turn(env, monkeypat
     con = reply(panel, assessment=dict(reply(panel)["assessment"], contradiction="Said the team of 3 built it, earlier said they built it alone", status="concern"))
     log = start(s, panel, monkeypatch, [con, reply(panel)]); answer(s, "Actually my team of three built that part together with me.")
     agents.next_turn(s, 40); s.refresh_from_db()
-    assert s.board["contradictions"] == ["Said the team of 3 built it, earlier said they built it alone"] and s.assessment["competencies"]["tech_depth"]["status"] == "concern"
+    assert s.board["contradictions"] == ["Said the team of 3 built it, earlier said they built it alone"] and s.assessment["competencies"]["technical_competence"]["status"] == "concern"
     answer(s, "Well, it was mostly me, I just had some help with deployment.", 60); agents.next_turn(s, 70)
     assert "Contradictions found: Said the team of 3" in log[-1]
 
@@ -96,12 +97,16 @@ def test_role_specific_rubric_and_lens(db, monkeypatch):
     a, b, c = agents.role_lens(eng), agents.role_lens(ceo), agents.role_lens(visa)
     assert "TECHNICAL" in a and "LEADERSHIP" not in a and "LEADERSHIP" in b and "ELIGIBILITY" in c and "TECHNICAL" not in c
     s = Session.objects.create(workspace=ceo); panel = agents.session_panel(s); log = script(monkeypatch, panel, [], rubric=RUBRIC); agents.build_agenda(s, panel)
-    assert "LEADERSHIP" in log[0] and "RUBRIC" in log[0] and [c["key"] for c in s.assessment["rubric"]] == ["tech_depth", "ownership", "judgment"]
-    assert [i["competency"] for i in s.agenda] == ["tech_depth", "judgment", "ownership"]
+    assert "LEADERSHIP" in log[0] and "RUBRIC" in log[0] and {c["key"] for c in s.assessment["rubric"]} == set(scoring.dims_for("employment")) and s.assessment["frozen"]["hash"]
+    assert [i["competency"] for i in s.agenda][:3] == ["technical_competence", "judgment", "professionalism"]   # the panel's own plan comes first
+    assert {i["competency"] for i in s.agenda} == set(scoring.dims_for("employment"))             # and every dimension of the frozen rubric is reachable
 
-def test_rubric_fallback_uses_the_research_not_a_fixed_list(env):
-    w, s, panel = env; r = agents.clean_rubric("garbage", w)
-    assert [c["name"] for c in r] == ["System design"] and r[0]["weight"] == 9
+def test_rubric_is_built_from_type_role_and_level_and_frozen_before_the_first_question(env, monkeypatch):
+    w, s, panel = env; start(s, panel, monkeypatch, [])
+    f = s.assessment["frozen"]; assert f["role"] == "backend_engineer" and f["expected_level"] == "senior" and rb.is_intact(f) and f["frozen"] is True
+    assert agents.frozen_rubric(s) == f                                              # asking again never rebuilds it
+    tampered = dict(s.assessment); tampered["frozen"] = dict(f, dimensions=[dict(f["dimensions"][0], weight=99)] + f["dimensions"][1:]); s.assessment = tampered; s.save()
+    assert agents.frozen_rubric(s)["hash"] == f["hash"]                              # a rubric that fails its integrity check is rebuilt, never trusted
 
 def test_malformed_reply_gets_one_corrective_retry_then_fails_cleanly(env, monkeypatch, client):
     w, s, panel = env; log = start(s, panel, monkeypatch, ["this is not json", reply(panel)])
@@ -127,27 +132,35 @@ def test_clean_update_is_strict():
     u = agents.clean_update({"sufficient": True, "competency": "zzz", "status": "great", "evidence": "one thing", "unknown": []}, keys)
     assert u["competency"] is None and u["status"] is None and u["evidence"] == ["one thing"]
 
-def _finished(env, monkeypatch, comps, **top):
+def crit_eval(frozen, quote_turn, quote, dims, score=80):
+    """Criterion-level evaluator output: every criterion of the listed dimensions scored and quoting one real sentence; the rest not assessed."""
+    out = []
+    for d in frozen["dimensions"]:
+        for c in d["criteria"]:
+            if d["key"] in dims: out.append({"id": c["id"], "state": "assessed", "score": score, "evidence": [{"turn_id": quote_turn, "quote": quote, "type": "explanation"}], "reason": "Explained why with a measurement.", "confidence": "medium", "missing": [], "strengths": [], "weaknesses": []})
+            else: out.append({"id": c["id"], "state": "not_assessed", "score": None, "evidence": [], "reason": "", "confidence": "low"})
+    return out
+
+def _finished(env, monkeypatch, crit_fn, **top):
     w, s, panel = env; start(s, panel, monkeypatch, [])
     Turn.objects.create(session=s, speaker=panel[0], role="interviewer", text="Why Kafka?", topic="System design", offset=20)
-    c = answer(s, LONG, 40)
-    d = {"overall": 70, "summary": "ok", "strengths": [], "improvements": [], "scores": {}, "observations": [{"turn_id": c.id, "tone": "positive", "quote": "I chose Kafka over SQS", "note": "specific", "better": ""}], "competencies": comps, "unverified_claims": ["said the team trusted the design"]}
-    d.update(top); monkeypatch.setattr(ai, "call", lambda *a, **k: (json.dumps(d), [])); return agents.evaluate(s)[0]
+    c = answer(s, LONG, 40); frozen = s.assessment["frozen"]
+    d = {"summary": "ok", "strengths": [], "improvements": [], "observations": [{"turn_id": c.id, "tone": "positive", "quote": "I chose Kafka over SQS", "note": "specific", "better": ""}], "criteria": crit_fn(frozen, c.id), "unverified_claims": ["said the team trusted the design"]}
+    d.update(top); monkeypatch.setattr(ai, "call", lambda *a, **k: (json.dumps(d), [])); return agents.evaluate(s)[0], s
 
 def test_final_evaluation_separates_demonstrated_ability_from_missing_evidence(env, monkeypatch):
-    comps = [{"key": "tech_depth", "rating": "demonstrated", "score": 82, "evidence": ["chose Kafka over SQS after measuring latency"], "missing": [], "confidence": "medium", "reason": "Explained why with a measurement."},
-             {"key": "ownership", "rating": "not_demonstrated", "score": 10, "evidence": [], "missing": ["what they personally did"], "confidence": "high", "reason": "Not covered."}]   # no cited inability: must not stand
-    ev = _finished(env, monkeypatch, comps); by = {c["key"]: c for c in ev.competencies}
-    assert by["tech_depth"]["rating"] == "demonstrated" and by["tech_depth"]["score"] == 82 and by["tech_depth"]["evidence"]
-    assert by["ownership"]["rating"] == "insufficient_evidence" and by["ownership"]["score"] is None      # no evidence of inability is not inability
-    assert by["judgment"]["rating"] == "insufficient_evidence" and by["judgment"]["score"] is None         # the evaluator skipped it: not silently zero
-    assert ev.unverified == ["said the team trusted the design"] and 0 <= ev.overall <= 100
+    ev, _ = _finished(env, monkeypatch, lambda f, tid: crit_eval(f, tid, "I chose Kafka over SQS after we measured the latency", {"technical_competence"}, 82))
+    bd = ev.breakdown; dims = {d["key"]: d for d in bd["dimensions"]}
+    assert dims["technical_competence"]["score"] == 82 and dims["professionalism"]["score"] is None and dims["professionalism"]["state"] == "not_assessed"   # untested is not zero
+    assert ev.overall == 82 and bd["status"] == "provisional" and ev.status == "provisional" and ev.verdict == "Strong (provisional)"      # one dimension is never a definitive result
+    assert bd["coverage"]["percent"] < 40 and ev.unverified == ["said the team trusted the design"] and ev.rubric["hash"] == bd["rubric_hash"] and ev.engine_version == scoring.ENGINE_VERSION
 
-def test_not_demonstrated_needs_cited_evidence_and_counts_against_the_score(env, monkeypatch):
-    comps = [{"key": "tech_depth", "rating": "not_demonstrated", "score": 15, "evidence": ["could not say why Kafka rather than SQS"], "missing": [], "confidence": "high", "reason": "Could not explain."},
-             {"key": "judgment", "rating": "demonstrated", "score": 80, "evidence": ["named a trade-off"], "missing": [], "confidence": "medium", "reason": "ok"}]
-    ev = _finished(env, monkeypatch, comps, overall=70); by = {c["key"]: c for c in ev.competencies}
-    assert by["tech_depth"]["rating"] == "not_demonstrated" and by["tech_depth"]["score"] == 15
-    # the evaluator's own "overall" of 70 does not decide the score: technical (30%) at 15 and judgment (10%) at 80 -> (15*30 + 80*10) / 40 = 31
-    assert ev.overall == 31 and ev.verdict == "Not ready"
-    assert ev.breakdown["critical"]["not_met"] == 1 and ev.breakdown["critical"]["items"][0]["key"] == "tech_depth"   # the failed requirement is named
+def test_quotation_that_is_not_in_the_transcript_cannot_support_a_score(env, monkeypatch):
+    ev, _ = _finished(env, monkeypatch, lambda f, tid: crit_eval(f, tid, "I led a team of forty engineers at Google", {"technical_competence"}, 90))
+    assert ev.overall is None and ev.status == "inconclusive" and ev.verdict == "Inconclusive"            # a fabricated quotation is thrown away, and with it the score
+    crit = [c for d in ev.breakdown["dimensions"] if d["key"] == "technical_competence" for c in d["criteria"]]; assert crit and all(c["state"] == "insufficient_evidence" and c["score"] is None for c in crit)
+
+def test_a_second_evaluation_of_the_same_transcript_is_not_run(env, monkeypatch):
+    ev, s = _finished(env, monkeypatch, lambda f, tid: crit_eval(f, tid, "I chose Kafka over SQS after we measured the latency", {"technical_competence"}, 70))
+    calls = []; monkeypatch.setattr(ai, "call", lambda *a, **k: calls.append(1) or ("{}", []))
+    assert agents.evaluate(s)[0].pk == ev.pk and calls == []                                               # same transcript, same frozen rubric: the stored result is returned

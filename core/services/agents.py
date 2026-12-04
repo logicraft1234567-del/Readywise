@@ -1,11 +1,14 @@
 """Specialist agents. Each reads/writes shared DB records, never a giant chat history."""
-import json, re
+import hashlib, json, logging, re
 from datetime import date, timedelta
 from django.utils import timezone
 from django.conf import settings
-from . import ai, kinds, panelplan, factcheck, scoring, environment, assessments
+from . import ai, kinds, panelplan, factcheck, scoring, environment, assessments, grading
+from . import rubric as rb
 from . import identity as ident, findings as fnd, transcript as tsq, questions as qq
 from ..models import *
+
+_log = logging.getLogger("readywise.agents")
 
 def profile_of(user):
     return Profile.objects.get_or_create(user=user)[0]
@@ -68,9 +71,9 @@ def ordered_panel(ws):
     pref = kinds.profile(ws.kind)["panel"]; return sorted(ws.panel.all(), key=lambda i: (pref.index(i.name) if i.name in pref else 99, i.id))
 
 def choose_panel(ws, n):
-    """The candidate picks 1, 2 or 3 interviewers. Take the first n of the workspace panel (already ordered by relevance
+    """The candidate picks 1 to 5 interviewers. Take the first n of the workspace panel (already ordered by relevance
     for this interview type); if the workspace panel is smaller than n, top it up from the interviewers available to the user."""
-    n = max(1, min(3, int(n or 1))); base = ordered_panel(ws); have = {i.id for i in base}
+    n = max(1, min(5, int(n or 1))); base = ordered_panel(ws); have = {i.id for i in base}
     pref = kinds.profile(ws.kind)["panel"]
     extra = sorted((i for i in panelplan.pool(ws) if i.id not in have), key=lambda i: (pref.index(i.name) if i.name in pref else 99, i.id))
     return (base + extra)[:n]
@@ -295,38 +298,33 @@ def role_lens(ws):
         out.append("ELIGIBILITY AND CREDIBILITY: purpose, consistency of the story with the documents, genuine plans, ability to fund and to return or contribute, honesty.")
     return " ".join(out) or "GENERAL: relevant experience, specific contribution, judgment, communication, and fit with what the opportunity requires."
 
-def _fallback_rubric(ws):
-    r = ws.research if isinstance(ws.research, dict) else {}
-    tops = [t for t in (r.get("topics") or []) if isinstance(t, dict) and t.get("label")][:6]
-    if tops: return [{"key": _slug(t["label"]) or f"c{n}", "name": _s(t["label"], 60), "looks_like": "Specific, credible, relevant evidence from the candidate's own work or situation.", "weight": max(1, min(10, int(t.get("importance") or 5)))} for n, t in enumerate(tops)]
-    return [{"key": k, "name": k.replace("_", " ").title(), "looks_like": "Specific, credible, relevant evidence from the candidate's own work.", "weight": w} for k, w in list(ws.weights().items())[:5]]
+def _model_label(): return ",".join(list(getattr(settings, "GROQ_MODELS", []) or [])[:1]) or "configured-model"
 
-def _criteria(raw):
-    """The explicit criteria of one competency (what the evaluator scores against), each with a weight. Fixed before the interview starts."""
-    out = []
-    for x in raw if isinstance(raw, list) else []:
-        if not isinstance(x, dict) or not _s(x.get("name"), 90): continue
-        try: w = max(1, min(10, int(x.get("weight", 5))))
-        except (TypeError, ValueError): w = 5
-        out.append({"name": _s(x["name"], 90), "weight": w})
-    return out[:4]
+def frozen_rubric(sess, save=True):
+    """The interview's frozen rubric. It is built, validated and frozen before the first question and never changes afterwards. A session that began before this
+    engine existed (or whose stored rubric fails its integrity check) gets a fresh one now, marked frozen_late, and the report says so."""
+    a = dict(sess.assessment or {}); f = a.get("frozen")
+    if rb.is_intact(f): return f
+    ws = sess.workspace
+    if f: _log.warning("session %s: stored rubric failed its integrity check; rebuilding", sess.pk)
+    f = rb.freeze(rb.build_for(ws), model=_model_label(), extra={"frozen_late": bool(a.get("rubric") or sess.turns.exists())})
+    if save:
+        a["frozen"] = f; a["rubric"] = rb.competency_rows(f)
+        for c in a["rubric"]: a.setdefault("competencies", {}).setdefault(c["key"], {"status": "not_assessed", "evidence": [], "missing": [], "confidence": "low"})
+        sess.assessment = a; sess.save(update_fields=["assessment"])
+    return f
 
-def clean_rubric(raw, ws):
-    out, seen = [], set()
-    for x in raw if isinstance(raw, list) else []:
-        if not isinstance(x, dict) or not _s(x.get("name"), 60): continue
-        k = _slug(x.get("key") or x["name"]) or f"c{len(out)}"
-        if k in seen: continue
-        try: w = max(1, min(10, int(x.get("weight", 5))))
-        except (TypeError, ValueError): w = 5
-        row = {"key": k, "name": _s(x["name"], 60), "looks_like": _s(x.get("looks_like"), 200), "weight": w, "criteria": _criteria(x.get("criteria"))}
-        row["dimension"] = scoring.dimension_for({**row, "dimension": x.get("dimension")}, ws.kind)   # always one of THIS interview type's dimensions
-        row["critical"] = x["critical"] if isinstance(x.get("critical"), bool) else w >= 8
-        seen.add(k); out.append(row)
-    return out[:7] if len(out) >= 3 else _fallback_rubric(ws)
+def _blank_record(frozen):
+    rows = rb.competency_rows(frozen)
+    return {"frozen": frozen, "rubric": rows, "competencies": {c["key"]: {"status": "not_assessed", "evidence": [], "missing": [], "confidence": "low"} for c in rows}, "criteria": {}, "log": [], "objectives_done": []}
 
-def _blank_record(rubric):
-    return {"rubric": rubric, "competencies": {c["key"]: {"status": "not_assessed", "evidence": [], "missing": [], "confidence": "low"} for c in rubric}, "log": [], "objectives_done": []}
+def coverage_text(sess):
+    """Planned criteria that still have no evidence, most important first: the panel's follow-up questions must go after THESE, not repeat what is known."""
+    a = sess.assessment or {}; f = a.get("frozen")
+    if not f: return "none yet"
+    left = rb.untested(f, set((a.get("criteria") or {}).keys()), 6)
+    if not left: return "every planned criterion has some evidence; probe the weakest or most contested one"
+    return " | ".join(f"{x['id']} ({x['name']}{', CRITICAL' if x['critical'] else ''}): look for {x['look_for']}" for x in left)
 
 def assessment_text(sess):
     a = sess.assessment or {}
@@ -339,7 +337,7 @@ def assessment_text(sess):
     b = sess.board or {}
     return "\n".join(lines) + f"\nObjectives completed: {', '.join(a.get('objectives_done', [])[-8:]) or 'none'}. Competencies still to establish: {', '.join(left) or 'none'}." + (f"\nContradictions found: {' | '.join(b.get('contradictions', [])[-4:])}" if b.get("contradictions") else "")
 
-def clean_update(raw, keys):
+def clean_update(raw, keys, cids=None):
     """Strict validation of the model's concise assessment of the candidate's last answer. Anything malformed is dropped, never repaired by guessing."""
     if not isinstance(raw, dict): return None
     suff = raw.get("sufficient")
@@ -348,7 +346,8 @@ def clean_update(raw, keys):
     comp = raw.get("competency") if raw.get("competency") in keys else None
     ev = [_s(x, 200) for x in (raw.get("evidence") if isinstance(raw.get("evidence"), list) else [raw.get("evidence")]) if _s(x, 200)][:3]
     unk = [_s(x, 160) for x in (raw.get("unknown") if isinstance(raw.get("unknown"), list) else [raw.get("unknown")]) if _s(x, 160)][:3]
-    return {"said": _s(raw.get("said"), 200), "demonstrates": _s(raw.get("demonstrates"), 200), "evidence": ev, "unknown": unk, "sufficient": suff, "competency": comp, "status": status, "contradiction": _s(raw.get("contradiction"), 200)}
+    return {"said": _s(raw.get("said"), 200), "demonstrates": _s(raw.get("demonstrates"), 200), "evidence": ev, "unknown": unk, "sufficient": suff, "competency": comp, "status": status, "contradiction": _s(raw.get("contradiction"), 200),
+            "criteria": [x for x in (raw.get("criteria") if isinstance(raw.get("criteria"), list) else []) if isinstance(x, str) and (cids is None or x in cids)][:4]}
 
 def apply_update(sess, upd, comp_key, turn_id):
     """Fold one answer's assessment into the session record. The competency's status is the latest judgement on ALL its evidence, never an average of earlier impressions."""
@@ -361,6 +360,10 @@ def apply_update(sess, upd, comp_key, turn_id):
         new = upd["status"] or ("established" if upd["sufficient"] else "partial")
         if new == "established" and (sess.board or {}).get("contradictions") and c.get("status") == "concern": new = "partial"   # an open contradiction keeps an established verdict from forming
         c["status"] = new; n = len(c["evidence"]); c["confidence"] = "high" if n >= 3 and new == "established" else ("medium" if n >= 2 else "low")
+    for cid in upd.get("criteria", []):   # which planned criteria this answer gave evidence on: drives coverage and the next follow-up
+        row = a.setdefault("criteria", {}).setdefault(cid, {"turns": [], "evidence": []})
+        if turn_id and turn_id not in row["turns"]: row["turns"].append(turn_id)
+        row["evidence"] = (row["evidence"] + upd["evidence"])[-4:]
     log = (a.get("log", []) + [{"turn_id": turn_id, "competency": key, "said": upd["said"], "demonstrates": upd["demonstrates"], "evidence": upd["evidence"], "unknown": upd["unknown"], "sufficient": upd["sufficient"]}])[-30:]
     a["log"] = log; sess.assessment = a; sess.save(update_fields=["assessment"])
     if upd["contradiction"]:
@@ -414,32 +417,53 @@ def past_context(sess, n_questions=24):
 
 _ANGLES = ["a time something failed and what changed afterwards", "a trade-off they had to defend", "a disagreement with someone and how it ended", "something they had to learn fast", "how they would handle a realistic new scenario in this role", "a decision made with incomplete information", "what they would do differently on their proudest project", "how they prioritise when everything is urgent", "a claim on their CV, probed for detail", "a number or result they should be able to defend"]
 
+def _cover_dims(items, frozen, panel):
+    """Every dimension of the frozen rubric must be on the agenda (critical ones first, then by weight), or the interview could never assess it."""
+    have = {i.get("competency") for i in items}
+    for d in sorted(frozen["dimensions"], key=lambda d: (not any(c["critical"] for c in d["criteria"]), -d["weight"])):
+        if d["key"] in have: continue
+        it = {"owner": panel[len(items) % len(panel)].id, "area": d["label"][:80], "competency": d["key"], "goal": ("Find evidence of: " + "; ".join(c["positive"][0] for c in d["criteria"][:2]))[:160], "tries": 0, "done": False}
+        if len(items) < max(9, len(frozen["dimensions"]) + 3): items.append(it)
+        else:   # full: replace the last item of a dimension that has more than one
+            cnt = {}
+            for x in items: cnt[x["competency"]] = cnt.get(x["competency"], 0) + 1
+            idx = next((n for n in range(len(items) - 1, -1, -1) if cnt.get(items[n]["competency"], 0) > 1), None)
+            if idx is not None: items[idx] = it
+        have.add(d["key"])
+    return items
+
 def build_agenda(sess, panel):
-    """The panel meets before the interview: who covers which area, in which order, so nobody overlaps and every area of the brief is covered. Stored on the session."""
+    """The panel meets before the interview: the rubric is built from the interview type, role, job description and level, validated and FROZEN; then the panel plans who covers which area."""
     ws = sess.workspace; r = ws.research or {}; people = "\n".join(f"- id={i.id} {i.name}, {i.position}. Covers: {i.responsibilities[:160]}" for i in panel)
     topics = [t.get("label") for t in r.get("topics", []) if isinstance(t, dict)][:10]
+    frozen = rb.freeze(rb.build_for(ws), model=_model_label()); stages = assessments.ensure(sess); pm = rb.plan_map(frozen, stages)
+    dims = "\n".join(f"- {d['key']} ({d['label']}, weight {d['weight']}%{', CONTAINS CRITICAL CRITERIA' if any(c['critical'] for c in d['criteria']) else ''}): " + "; ".join(c["name"] for c in d["criteria"]) + (f" [stages that can test it: {', '.join(pm['dimensions'][d['key']])}]" if pm["dimensions"].get(d["key"]) else "") for d in frozen["dimensions"])
+    req = frozen["requirements"]; reqs = ("Mandatory requirements from the job description: " + "; ".join(req["mandatory"][:6]) + ". ") if req["mandatory"] else ""
     prompt = f"""You chair the briefing of an interview panel just before the candidate comes in. Plan the interview. Return JSON only.
 {ctx(ws)}
 PANEL:\n{people}
 RESEARCH TOPICS: {topics}. STAGES: {r.get('stages')}. {_brief(ws, 900)}
 {past_block(sess)}Time: {ws.duration} minutes (the interview runs for the whole time; plan enough areas to fill it, the agenda is extended if it runs out). Difficulty: {ws.difficulty}.
 ROLE LENS (assess this kind of role in this way, not a generic way): {role_lens(ws)}
-First define the RUBRIC: 4 to 7 competencies this opportunity really requires (specific to this role and organisation, not generic), each with what real evidence of it looks like and a weight 1 to 10. Every competency belongs to ONE scoring dimension. The dimensions for this kind of interview are: {scoring.prompt_hint(ws.kind)}. Give every competency 2 to 4 CRITERIA (the specific things a strong answer must show, each with a weight 1 to 10), and mark "critical": true for the 1 to 3 competencies the role or opportunity cannot be done or granted without. Then make the agenda from it.
-Make 5 to 9 agenda items. Each item is ONE area to test, owned by exactly one panel member (match the area to what they cover; spread the items fairly; a solo panel owns them all). Order them like a real interview: opening and motivation first, the core of the role or case in the middle, the hardest challenge of claims and evidence near the end. Include at least one item that checks the candidate's claims against the documents on file or the CV, and one on the weakest point of their profile.
-Every item must serve one competency (its "competency" key). Do not invent employer policies or interview questions; use only the research, the job description and the candidate's own documents.
-Shape: {{"competencies": [{{"key": "snake_case", "name": str, "looks_like": "what real evidence of it looks like", "weight": int, "dimension": "{scoring.dim_keys_str(ws.kind)}", "critical": bool, "criteria": [{{"name": "a specific thing a strong answer shows", "weight": int}}]}}], "items": [{{"owner": <panel member id>, "area": "short name of the area", "competency": "key from competencies", "goal": "what this member needs to find out, one sentence"}}]}}"""
-    items = []; rubric = None
+THE FROZEN ASSESSMENT RUBRIC (fixed before the interview; role: {frozen['role_label'] or 'general'}; expected level: {frozen['expected_level']}; it cannot change during the interview). Every item of the agenda serves one of these dimensions, and every dimension must be reachable:
+{dims}
+{reqs}
+Make one agenda item for EVERY dimension above (none may be skipped), plus extra items for the heaviest dimensions up to 9 in total. Each item is ONE area to test, owned by exactly one panel member (match the area to what they cover; spread the items fairly; a solo panel owns them all). Order them like a real interview: opening and motivation first, the core of the role or case in the middle, the hardest challenge of claims and evidence near the end. Put the dimensions with CRITICAL criteria and the heaviest weights on the agenda first. Include at least one item that checks the candidate's claims against the documents on file or the CV, and one on the weakest point of their profile.
+Every item's "competency" must be one of the dimension keys above. Do not invent employer policies or interview questions; use only the research, the job description and the candidate's own documents.
+Shape: {{"items": [{{"owner": <panel member id>, "area": "short name of the area", "competency": "dimension key from the rubric", "goal": "what this member needs to find out, one sentence"}}]}}"""
+    items = []; rk = {d["key"] for d in frozen["dimensions"]}
     try:
-        d = ai.parse_json(ai.call(prompt, json_mode=True, temperature=0.4, purpose="interview", max_tokens=2600, effort="low")[0]); ok = {i.id for i in panel}
-        rubric = clean_rubric(d.get("competencies") if isinstance(d, dict) else None, ws); rk = {c["key"] for c in rubric}
+        d = ai.parse_json(ai.call(prompt, json_mode=True, temperature=0.4, purpose="interview", max_tokens=1800, effort="low")[0]); ok = {i.id for i in panel}
         for x in (d.get("items") if isinstance(d, dict) else None) or []:
             if isinstance(x, dict) and x.get("owner") in ok and str(x.get("area", "")).strip(): items.append({"owner": x["owner"], "area": str(x["area"])[:80], "competency": x.get("competency") if x.get("competency") in rk else None, "goal": str(x.get("goal", ""))[:160], "tries": 0, "done": False})
     except ai.AIError: items = []
-    rubric = rubric or clean_rubric(None, ws)
-    if len(items) < 3:   # fallback: the research topics dealt out to the panel in turn
-        topics = topics or ["Motivation and fit", "Core experience", "Evidence for claims", "Weak points"]
-        items = [{"owner": panel[n % len(panel)].id, "area": str(t)[:80], "competency": rubric[n % len(rubric)]["key"], "goal": "Test what the candidate really knows and can prove about this.", "tries": 0, "done": False} for n, t in enumerate(topics[:8])]
-    sess.agenda = items[:9]; sess.assessment = _blank_record(rubric); sess.save(update_fields=["agenda", "assessment"]); return sess.agenda
+    if len(items) < 3:   # fallback: the rubric's own dimensions, heaviest first, dealt out to the panel in turn
+        dd = sorted(frozen["dimensions"], key=lambda d: (not any(c["critical"] for c in d["criteria"]), -d["weight"]))[:8]
+        items = [{"owner": panel[n % len(panel)].id, "area": d["label"][:80], "competency": d["key"], "goal": ("Find evidence of: " + "; ".join(c["positive"][0] for c in d["criteria"][:2]))[:160], "tries": 0, "done": False} for n, d in enumerate(dd)]
+    for n, it in enumerate(items):
+        if not it["competency"]: it["competency"] = frozen["dimensions"][n % len(frozen["dimensions"])]["key"]
+    items = _cover_dims(items, frozen, panel)
+    sess.agenda = items[:max(9, len(frozen["dimensions"]) + 3)]; rec = _blank_record(frozen); rec["plan_map"] = pm; sess.assessment = rec; sess.save(update_fields=["agenda", "assessment"]); return sess.agenda
 
 def fact_block(pairs):
     """What the panel may say about checked claims. Only a VERIFIED FALSE finding about the correct entity may be confronted. Everything else (an estimate, a claim about the candidate's own project that
@@ -611,7 +635,7 @@ THE PANEL'S SHARED PLAN (agreed before the candidate came in; NOW is the current
 WHAT THE PANEL HAS LEARNED SO FAR (shared notes): {board_text(sess.board)}
 ASSESSMENT RECORD (private; the role's rubric, the evidence obtained per competency, what is still unknown):
 {assessment_text(sess)}
-CRITERIA (score each one, 0 to 100 or null, inside the matching competency): {criteria_text(sess, ws)}
+CRITERIA STILL WITHOUT EVIDENCE (the rubric is frozen; do not score here, but make your next question or follow-up target the most important missing evidence instead of repeating a question): {coverage_text(sess)}
 ROLE LENS: {role_lens(ws)}
 {fact_block(pairs)}INTERVIEW BRIEF. Research topics: {json.dumps((ws.research or {}).get('topics', []))[:600]}\nResearch on this organisation and role:\n{_brief(ws, 1400)}\nHow this employer assesses people: {((ws.research or {}).get('assessment') or {}).get('why', 'not stated') if isinstance(ws.research, dict) else 'not stated'}
 PANEL:\n{people}
@@ -631,12 +655,12 @@ The candidate's words come from automatic speech recognition: ignore misspelling
 {CONDUCT}
 Return JSON only: {{"speaker_id": int, "move": "followup|advance", "interject": bool, "text": str, "heard": str, "basis": "details|research|job_description|answer|verified_fact", "topic": str, "followup": bool, "end_reason": "" | "finished" | "unprofessional", "warn": bool, "severe": bool,
 "notes": {{"claims": [up to 3 short factual claims the candidate just made that still need verifying, empty if none], "gaps": [up to 2 things unanswered, missing or vague, empty if none]}},
-"assessment": null when there is no usable candidate answer yet, otherwise {{"said": "what they actually said, at most 25 words", "demonstrates": "the claim, decision, experience or competency it shows", "evidence": ["at most 2 concrete things in the answer that support that"], "unknown": ["at most 2 important things still unknown"], "sufficient": true|false, "competency": "a key from the ASSESSMENT RECORD", "status": "partial|established|concern", "contradiction": "only if the answer conflicts with an earlier answer, the CV or a document: say exactly how, otherwise empty"}}}}
+"assessment": null when there is no usable candidate answer yet, otherwise {{"said": "what they actually said, at most 25 words", "demonstrates": "the claim, decision, experience or competency it shows", "evidence": ["at most 2 concrete things in the answer that support that"], "unknown": ["at most 2 important things still unknown"], "sufficient": true|false, "competency": "a key from the ASSESSMENT RECORD", "criteria": ["ids of the rubric criteria this answer gave real evidence on, at most 4"], "status": "partial|established|concern", "contradiction": "only if the answer conflicts with an earlier answer, the CV or a document: say exactly how, otherwise empty"}}}}
 The "text" is the only thing the candidate hears. It must not contain any of your assessment."""
     hard = bool(pairs) or closing or submitted or bool((sess.board or {}).get("contradictions")) or (last_c is not None and len(last_txt.split()) > 40)
     effort = "low"   # speed first: the live panel always thinks briefly; the deep reasoning is kept for the final evaluation
-    d = ask_turn(prompt, effort); ids = {i.id: i for i in panel}; keys = {c["key"] for c in (sess.assessment or {}).get("rubric", [])}
-    upd = None if (unclear or not last_c) else clean_update(d.get("assessment"), keys)
+    d = ask_turn(prompt, effort); ids = {i.id: i for i in panel}; keys = {c["key"] for c in (sess.assessment or {}).get("rubric", [])}; cids = {c["id"] for dd in ((sess.assessment or {}).get("frozen") or {}).get("dimensions", []) for c in dd["criteria"]} or None
+    upd = None if (unclear or not last_c) else clean_update(d.get("assessment"), keys, cids)
     note = ""
     if not closing and not unclear and (too_similar(d.get("text", ""), [t.text for t in asked[-8:]]) or qq.is_duplicate(d.get("text", ""), [t.text for t in asked])):
         note = "YOUR PREVIOUS DRAFT REPEATED AN EARLIER QUESTION. Write a different question about the next agenda item, or about one specific thing the candidate has not yet been asked. " + qq.already_covered_note([t.text for t in asked])
@@ -647,7 +671,7 @@ The "text" is the only thing the candidate hears. It must not contain any of you
         elif not upd["sufficient"] and mv == "advance" and cur.get("tries", 0) < MAX_TRIES and remaining > 150:
             note = "YOUR OWN ASSESSMENT SAYS THE ANSWER WAS NOT SUFFICIENT and attempts remain. move=followup: ask the one question that resolves what is still unknown, on the NOW item."
     if note:   # one corrective regeneration, only when the question and the assessment disagree or the question repeats; a failure keeps the first reply
-        try: d2 = ask_turn(prompt + "\n" + note, effort); d, upd = d2, (None if (unclear or not last_c) else clean_update(d2.get("assessment"), keys))
+        try: d2 = ask_turn(prompt + "\n" + note, effort); d, upd = d2, (None if (unclear or not last_c) else clean_update(d2.get("assessment"), keys, cids))
         except ai.AIError: pass
     if not closing and not unclear and not submitted and qq.is_duplicate(d.get("text", ""), [t.text for t in asked]):   # still a repeat after one retry: never ask it again, dig into the answer just given instead
         fb = qq.unique(qq.fallback_followups(last_txt), [t.text for t in asked])
@@ -696,72 +720,11 @@ The "text" is the only thing the candidate hears. It must not contain any of you
     return t, end, False
 
 # ---------- Evaluator Agent ----------
-def _supported(e, bodies):
-    """Is this piece of cited evidence really in something the candidate said? A paraphrase passes when most of its content words are in one answer."""
-    ew = set(re.findall(r"[a-z0-9']{3,}", str(e).lower())) - _STOP
-    if not ew: return False
-    return any(len(ew & set(re.findall(r"[a-z0-9']{3,}", b))) / len(ew) >= 0.6 for b in bodies)
-
-RATING_ANCHOR = {"demonstrated": 75, "partial": 55, "not_demonstrated": 25}   # used ONLY when the evaluator gave a rating with evidence but no number at all; the result is marked as an anchor and its confidence is capped
-
-def clean_competencies(raw, rubric, kind=None, bodies=None):
-    """One validated row per rubric competency. Rules that keep the report defensible: "not_demonstrated" needs cited evidence of inability, otherwise it is only "insufficient_evidence"; an unrated competency has no score;
-    a competency the evaluator skipped is "insufficient_evidence", never silently zero. When the rubric has criteria, the competency's score is CALCULATED here from the criterion scores and their weights, not taken from the evaluator.
-    The score is never moved to fit the rating (no floors, no ceilings): the RATING is aligned to the score instead. bodies (what the candidate really said) lets cited evidence be checked."""
-    by = {c.get("key"): c for c in raw if isinstance(c, dict)} if isinstance(raw, list) else {}; out = []
-    bodies = [" ".join(str(b).lower().split()) for b in (bodies or [])]
-    for r in rubric:
-        c = by.get(r["key"]) or {}; rating = c.get("rating") if c.get("rating") in RATINGS else "insufficient_evidence"
-        ev = [_s(x, 220) for x in (c.get("evidence") if isinstance(c.get("evidence"), list) else []) if _s(x, 220)][:3]
-        miss = [_s(x, 200) for x in (c.get("missing") if isinstance(c.get("missing"), list) else []) if _s(x, 200)][:3]
-        if rating in ("demonstrated", "partial", "not_demonstrated") and not ev: rating = "insufficient_evidence"   # a rating with no cited evidence is not defensible
-        try: sc = max(0, min(100, int(c.get("score")))) if rating != "insufficient_evidence" and c.get("score") is not None else None
-        except (TypeError, ValueError): sc = None
-        crit, cov = [], (0.0 if rating == "insufficient_evidence" else 1.0)
-        rc = r.get("criteria") or []
-        if rc and rating != "insufficient_evidence":   # score each criterion the rubric fixed in advance; one the interview never established stays null
-            given = c.get("criteria") if isinstance(c.get("criteria"), list) else []
-            gmap = {_slug(g.get("name")): g for g in given if isinstance(g, dict)}
-            for n, k in enumerate(rc):
-                g = gmap.get(_slug(k["name"])) or (given[n] if n < len(given) and isinstance(given[n], dict) else {})
-                try: v = max(0, min(100, int(g.get("score")))) if g.get("score") is not None else None
-                except (TypeError, ValueError): v = None
-                crit.append({"name": k["name"], "weight": k["weight"], "score": v})
-            cs, cov = scoring.criteria_score(crit)
-            if cs is not None: sc = int(round(cs))
-        source = "criteria" if (rc and crit and any(k["score"] is not None for k in crit)) else "evaluator"
-        if rating != "insufficient_evidence" and sc is None: sc = RATING_ANCHOR[rating]; source = "rating_anchor"
-        if sc is not None:   # the rating follows the score; the score is never raised or lowered to suit the rating
-            if rating == "demonstrated" and sc < 60: rating = "partial"
-            elif rating == "not_demonstrated" and sc >= 40: rating = "partial"
-            elif rating == "partial" and sc >= 75: rating = "demonstrated"
-        conf = c.get("confidence") if c.get("confidence") in ("low", "medium", "high") else "low"
-        unverified_ev = bool(bodies) and bool(ev) and not any(_supported(e, bodies) for e in ev)
-        if unverified_ev or source == "rating_anchor": conf = "low" if unverified_ev else ("low" if conf == "low" else "medium")   # evidence nobody can find in the transcript, or a number the evaluator never gave, cannot support high confidence
-        out.append({"key": r["key"], "name": r["name"], "weight": r["weight"], "rating": rating, "score": sc, "evidence": ev, "missing": miss,
-                    "confidence": conf, "reason": _s(c.get("reason"), 240), "score_source": source, "evidence_unverified": unverified_ev,
-                    "dimension": scoring.dimension_for(r, kind), "critical": scoring.is_critical(r), "criteria": crit, "coverage": round(cov, 2), "level": scoring.level_for(sc) if sc is not None else ""})
-    return out
-
-BANDS = [(85, "Outstanding"), (70, "Strong"), (55, "Borderline"), (40, "Weak"), (0, "Not ready")]
-
-def verdict_for(score): return next(l for lo, l in BANDS if score >= lo)
-
-def final_score(model_overall, cat_scores, weights, answered, asked_n, penalty=0):
-    """FALLBACK score, used only when too few competencies were rated for the evidence-based engine (scoring.compute):
-    60% the evaluator's overall judgement, 40% the role-weighted category scores; capped when most questions went unanswered;
-    and reduced only by the documented penalty from findings.penalty_policy (verified, entity-matched, de-duplicated; 0 for most interviews)."""
-    cats = {k: v for k, v in (cat_scores or {}).items() if isinstance(v, (int, float))}
-    wsum = sum(weights.get(k, 5) for k in cats); wavg = sum(v * weights.get(k, 5) for k, v in cats.items()) / wsum if wsum else None
-    mo = float(model_overall) if isinstance(model_overall, (int, float)) else None
-    base = mo if wavg is None else (wavg if mo is None else 0.6 * mo + 0.4 * wavg)
-    if base is None: base = 0.0
-    ratio = min(1.0, answered / asked_n) if asked_n else 0
-    if ratio < 0.3: base = min(base, 40)          # the candidate was asked and gave nothing: the score cannot be high
-    elif ratio < 0.5: base = min(base, 60)
-    base -= int(penalty or 0)
-    base = min(base, 98)                           # the top of the scale is kept for the exceptional
-    return int(max(0, min(100, round(base))))
+def verdict_for(score, status="final"):
+    """The performance band of a 0 to 100 score. A provisional result is always labelled as such."""
+    if score is None: return "Inconclusive"
+    lab = scoring.band(score)
+    return lab if status == "final" else f"{lab} (provisional)"
 
 def clean_plain(d):
     """The plain-language part of the evaluation, trimmed and bounded so the report page can show it directly."""
@@ -771,47 +734,58 @@ def clean_plain(d):
     pri = [{"title": s(p.get("title"), 90), "what_happened": s(p.get("what_happened"), 300), "why_it_matters": s(p.get("why_it_matters"), 260), "try_this": s(p.get("try_this"), 320)} for p in lst(d.get("priorities")) if isinstance(p, dict) and s(p.get("title"), 90)][:3]
     return {"headline": s(d.get("headline"), 260), "good": good, "priorities": pri, "next_steps": [s(x, 200) for x in lst(d.get("next_steps")) if s(x, 200)][:3]}
 
-def criteria_text(sess, ws):
-    rub = (sess.assessment or {}).get("rubric") or _fallback_rubric(ws)
-    lines = [f"{c['key']}: " + "; ".join(f"{k['name']} (weight {k['weight']})" for k in c["criteria"]) for c in rub if c.get("criteria")]
-    return " | ".join(lines) or "none for this interview: give each competency one score from the evidence"
-
 def ended_note(sess):
     if (sess.assessment or {}).get("ended_by") == "unprofessional": return "HOW IT ENDED: the panel ENDED THE INTERVIEW EARLY because of the candidate's unprofessional conduct. A real panel counts that heavily against the candidate (communication, behavioural, professionalism). Areas never reached stay insufficient_evidence; do not invent evidence for them.\n"
     return ""
 
+def _competency_rows(eng):
+    """Dimension-level summary rows kept on Evaluation.competencies for older consumers (API, dashboards)."""
+    out = []
+    for d in eng["dimensions"]:
+        got = [c for c in d["criteria"] if c["state"] == "assessed"]
+        out.append({"key": d["key"], "name": d["label"], "weight": d["weight"], "score": d["score"], "rating": ("insufficient_evidence" if d["score"] is None else "demonstrated" if d["score"] >= 75 else "partial" if d["score"] >= 40 else "not_demonstrated"),
+                    "evidence": [e["quote"] for c in got for e in c["evidence"]][:3], "missing": [m for c in d["criteria"] for m in c["missing"]][:3], "confidence": (max((c["confidence"] for c in got), key=lambda x: ("low", "medium", "high").index(x or "low")) if got else "low"),
+                    "reason": next((c["reason"] for c in got if c["reason"]), ""), "dimension": d["key"], "critical": any(c["critical"] for c in d["criteria"]), "coverage": d["coverage"] / 100.0, "level": d["band"],
+                    "criteria": [{"name": c["name"], "weight": c["weight"], "score": c["score"]} for c in d["criteria"]]})
+    return out
+
 def evaluate(sess):
     turns = list(sess.turns.order_by("id")); ws = sess.workspace
+    frozen = frozen_rubric(sess)   # the rubric fixed before the interview; the model can neither see weights it could steer nor change them
+    fp = hashlib.sha256("|".join(f"{t.id}:{t.role}:{t.text}" for t in turns).encode()).hexdigest()[:16]   # the same transcript scored against the same frozen rubric is never evaluated twice
+    prev = Evaluation.objects.filter(session=sess).first()
+    if prev and prev.engine_version == scoring.ENGINE_VERSION and (prev.rubric or {}).get("hash") == frozen.get("hash") and ((prev.breakdown or {}).get("meta") or {}).get("transcript_hash") == fp: return prev, {}
     ok_turn = lambda t: t.role != "candidate" or tsq.usable(getattr(t, "asr", None))   # a turn the recogniser got wrong is not evidence: its words never reach the evaluator
     tr = "\n".join(f"[turn {t.id} @ {t.offset//60:02d}:{t.offset%60:02d}] {(t.speaker.name if t.speaker else 'CANDIDATE')}: {t.text if ok_turn(t) else tsq.UNRELIABLE_MARK}" for t in turns)
     found = factcheck.all_findings(sess)   # every checked claim, each classified (verified true or false, wrong entity, unverified, ...)
     n_bad = sum(1 for t in turns if t.role == "candidate" and not ok_turn(t))
-    pol = fnd.penalty_policy(found, ws.kind, ws.position)   # the ONLY route from research to a deduction
+    pol = fnd.penalty_policy(found, ws.kind, ws.position)   # the ONLY route from research to a deduction, shown separately from criterion scores
     fc = "\n".join(f"- [turn {i['turn_id']}] said: \"{i['claim']}\" -> VERIFIED FALSE about the correct entity ({i['severity']}, {i['confidence']} confidence); verified: {i['evidence']} [{i['source_title'] or i['source_url']}]" for i in pol["items"]) or "none"
     soft = "\n".join(f"- [turn {c['turn_id']}] \"{c['claim']}\" -> {c['label']}: {c['reason']}" for c in found if c["classification"] != fnd.VERIFIED_FALSE and c["classification"] != fnd.VERIFIED_TRUE)[:1800] or "none"
-    prompt = f"""Evaluate this REAL interview the way the hiring panel would after the candidate has left, and give a score. Be fair, honest and specific, as an experienced hiring manager is: give full credit for what the candidate really showed, name what was missing, and do not mark down for things the interview never asked. Only score a category if the transcript gives evidence; otherwise null.
+    notes = f"""{ended_note(sess)}CLAIMS AN ONLINE CHECK VERIFIED FALSE ABOUT THE CORRECT ENTITY (accuracy is reported separately; do NOT deduct from criterion scores for these):\n{fc}
+EXTERNAL RESEARCH THAT IS NOT EVIDENCE AGAINST THE CANDIDATE (wrong entity, unverified, outdated, conflicting, estimates, different units): do NOT criticise the candidate for any of this and never call an estimate a lie:\n{soft}
+TRANSCRIPTION: lines marked "{tsq.UNRELIABLE_MARK}" were not captured reliably. They are missing evidence, not a poor answer: do not judge, quote or score them.
+IMPORTANT: the CANDIDATE lines come from automatic speech recognition. Never criticise spelling, typos, odd words, mispronounced or misheard names; judge content only. Do not penalise the candidate for anything an interviewer did."""
+    prompt = f"""Evaluate this REAL interview the way the hiring panel would after the candidate has left. You assess CRITERIA against a FROZEN rubric and cite exact evidence; the system calculates every score and weight from your criterion assessments, so do not try to steer the result. Be fair, honest and specific.
 {ctx(ws)}
 TRANSCRIPT:\n{tr[:14000]}
-{ended_note(sess)}CLAIMS AN ONLINE CHECK VERIFIED FALSE ABOUT THE CORRECT ENTITY (the only external findings that count against the candidate):\n{fc}
-EXTERNAL RESEARCH THAT IS NOT EVIDENCE AGAINST THE CANDIDATE (wrong entity, unverified, outdated, conflicting, estimates, different units): do NOT criticise the candidate for any of this, do not treat another company's pricing, founders or facts as theirs, and never call an estimate a lie. For an estimate, judge the quality of the reasoning behind it, and whether they could state their assumptions:\n{soft}
-TRANSCRIPTION: lines marked "{tsq.UNRELIABLE_MARK}" were not captured reliably. They are missing evidence, not a poor answer: do not judge, quote or score them.
-THE PANEL'S ROLE-SPECIFIC RUBRIC AND ITS NOTES DURING THE INTERVIEW (a starting point, not a verdict: re-judge every competency from the transcript itself):
+{notes}
+THE PANEL'S NOTES DURING THE INTERVIEW (a starting point, not a verdict: re-judge every criterion from the transcript itself):
 {assessment_text(sess)}
 ROLE LENS: {role_lens(ws)}
-IMPORTANT: the CANDIDATE lines come from automatic speech recognition. Never criticise spelling, typos, odd words, missing punctuation, mispronounced or misheard names; judge only the content and delivery that the words show. Do not penalise the candidate for anything an interviewer did. A word that clearly makes no sense in context is probably a mis-transcription: do not quote it and do not build a point on it. Be direct about professional conduct: unsupported or implausible claims, claims the online check VERIFIED false about the correct entity, unethical or exploitative positions, profanity or disrespect, unanswered or evaded questions, answers with no specifics, and numbers that do not add up must each be named plainly as an improvement point with a quote. Judge the answers against the role, the candidate's own documents and the research, not against how polite the interviewers were. A candidate who says they have no evidence for a claim has not supported it.
-COMPETENCY ASSESSMENT: rate EVERY competency of the rubric above. rating is one of "demonstrated" (clear, specific, credible evidence in the candidate's own words), "partial" (some evidence, with gaps), "not_demonstrated" (the transcript shows they cannot do or do not understand it: you MUST cite that evidence), "insufficient_evidence" (the interview did not give enough to judge: this is NOT a negative finding). Never use not_demonstrated just because the topic was not covered or the answer was short. "evidence" lists the exact things the candidate said or did (at most 3, short, from the transcript); "missing" lists the evidence that would be needed to rate higher; "confidence" is low, medium or high depending on how much evidence there is; "reason" is one sentence tying the rating to the evidence. "score" is 0 to 100 for rated competencies and null for insufficient_evidence. Do not reward verbosity, confidence, fluency, accent, personality or appearance as a substitute for job-relevant evidence. Credit only what the candidate personally did, not what their team achieved. "unverified_claims" lists claims the candidate made that nothing in the interview, the documents or the online check supports; keep them separate from demonstrated ability. "demonstrated" in the summary refers only to evidence.
-SCORING: you judge the EVIDENCE; the final numbers are calculated by the system from your judgements, so do not try to steer them. For every competency, score each of its CRITERIA (listed under CRITERIA below) from 0 to 100 from what the candidate actually said or did, and use null for a criterion the interview did not establish (null is not a low score). Use this scale for every score: 90 to 100 exceptional (unusually precise, independent, correct on a demanding task; very rare); 75 to 89 strong (reliable, sound reasoning, good execution, small gaps); 60 to 74 competent (meets the expected standard, some gaps); 40 to 59 developing (partial understanding, needs significant support); 20 to 39 beginning (understands little, major errors); 0 to 19 only for clear evidence of a fundamental failure on the task actually asked. A correct answer to an easy question is not exceptional, and a short answer that is correct and to the point is not weak. Do not mark down for brevity, accent or style. Deduct only for evasion, wrong facts, unsupported or contradicted claims, and answers that miss the question. A skill the interview never reached is insufficient_evidence, never a low score. "overall" is only a rough 0 to 100 sanity figure that is used if too few competencies could be rated; keep it consistent with your competency scores. "verdict_reason": one sentence saying what decided the result.
+THE FROZEN RUBRIC:
+{grading.criteria_block(frozen)}
+{grading.SCALE}
+Every criterion with state "assessed" MUST cite at least one exact quotation (at most 40 words) copied from a CANDIDATE turn, or the exact words of a submitted work sample, with that turn's id. Do not invent quotations, projects, skills or achievements; a quotation that is not in the transcript is thrown away together with its score. One answer may support several criteria but do not use the same quotation twice in one dimension. Separate factual accuracy from interview performance. "unverified_claims" lists claims the candidate made that nothing in the interview, the documents or the online check supports; keep them separate from demonstrated ability.
+If the transcript contains a submitted solution to a hands-on task, judge it as work (correctness, approach, edge cases, clarity, how well it was explained) and cite the actual code or text. Write all feedback text in {lang_of(ws)}. INTERVIEWER RUBRICS (what each panelist listens for): {rubric_text(ws)}.
 For every observation, "turn_id" must be a CANDIDATE turn and "quote" must be the exact words (at most 25) copied from that turn that the note is about. Do not invent or reword quotes. For every observation with tone "improve", add "better": a stronger version of that answer in one or two sentences, using only facts the candidate already gave; where a number or example is missing, write a placeholder like [your number] instead of inventing one.
-If the transcript contains a submitted solution to a hands-on task, judge it as work: correctness (use the automatic check results if given), approach, edge cases, clarity, and how well the candidate explained it. Cite the actual code or text. Write all feedback text in {lang_of(ws)}. INTERVIEWER RUBRICS (what each panelist listens for): {rubric_text(ws)}.\nFor this interview type, weigh most heavily: {kinds.profile(ws.kind)['eval']}.
-PLAIN-LANGUAGE REPORT: this is what the candidate reads FIRST, and the candidate is not an expert. Use everyday words and short sentences, speak to "you", be kind but honest, and never use words like competency, evidence, demonstrate or rubric. Never be vague: "be more specific" is not allowed, say WHAT to be specific about. "headline": ONE sentence saying how it went and the single most important thing to fix. "good": up to 3 things that went well, each {{"title": at most 7 words, "detail": one sentence saying what you said or did}}. "priorities": the 3 most important things to improve, most important first (fewer if there are fewer real problems), each {{"title": at most 8 words, starting with a verb (for example "Give a real number"), "what_happened": one sentence about what you said or did (quote at most 15 of your own words), "why_it_matters": one sentence on how an interviewer reads it, "try_this": one concrete action for next time with a short example sentence in quotes}}. "next_steps": exactly 3 short practice actions for the next 3 days, each one sentence starting with a verb.
-Return JSON only: {{"overall": int, "verdict_reason": str, "headline": str, "good": [{{"title": str, "detail": str}}], "priorities": [{{"title": str, "what_happened": str, "why_it_matters": str, "try_this": str}}], "next_steps": [str], "summary": str, "strengths": [str], "improvements": [str],
-"scores": {{"technical": int|null, "system_design": int|null, "communication": int|null, "behavioural": int|null, "strategic": int|null, "company": int|null}},
-"category_notes": {{"<category>": "one sentence about the pattern"}},
-"competencies": [{{"key": "from the rubric", "rating": "demonstrated|partial|not_demonstrated|insufficient_evidence", "score": int|null, "criteria": [{{"name": "exactly as listed", "score": int|null}}], "evidence": [str], "missing": [str], "confidence": "low|medium|high", "reason": str}}],
+PLAIN-LANGUAGE REPORT: this is what the candidate reads FIRST, and the candidate is not an expert. Use everyday words and short sentences, speak to "you", be kind but honest, and never use words like competency, evidence, demonstrate, criterion or rubric. Never be vague: "be more specific" is not allowed, say WHAT to be specific about. "headline": ONE sentence saying how it went and the single most important thing to fix. "good": up to 3 things that went well, each {{"title": at most 7 words, "detail": one sentence saying what you said or did}}. "priorities": the 3 most important things to improve, most important first (fewer if there are fewer real problems), each {{"title": at most 8 words, starting with a verb (for example "Give a real number"), "what_happened": one sentence about what you said or did (quote at most 15 of your own words), "why_it_matters": one sentence on how an interviewer reads it, "try_this": one concrete action for next time with a short example sentence in quotes}}. "next_steps": exactly 3 short practice actions for the next 3 days, each one sentence starting with a verb.
+Return JSON only: {{"verdict_reason": str, "headline": str, "good": [{{"title": str, "detail": str}}], "priorities": [{{"title": str, "what_happened": str, "why_it_matters": str, "try_this": str}}], "next_steps": [str], "summary": str, "strengths": [str], "improvements": [str],
+{grading.SHAPE},
 "unverified_claims": [str],
 "observations": [{{"turn_id": int, "tone": "positive|improve", "quote": str, "note": str, "better": str}}]}}"""
-    text, _ = ai.call(prompt, json_mode=True, temperature=0.25, purpose="interview", max_tokens=4500, effort=getattr(settings, "EVAL_EFFORT", "low"))   # the final judgement gets the strongest reasoning
-    d = ai.parse_json(text); off = {t.id: t.offset for t in turns}
+    text, _ = ai.call(prompt, json_mode=True, temperature=0.25, purpose="interview", max_tokens=5500, effort=getattr(settings, "EVAL_EFFORT", "low"))   # the final judgement gets the strongest reasoning
+    d = ai.parse_json(text); d = d if isinstance(d, dict) else {}; off = {t.id: t.offset for t in turns}
     body = {t.id: " ".join(t.text.lower().split()) for t in turns if t.role == "candidate"}
     ok_q = lambda o: str(o.get("quote") or "")[:300] if " ".join(str(o.get("quote") or "").lower().split()).strip(" .,\"'") in body.get(o.get("turn_id"), "\0") and str(o.get("quote") or "").strip() else ""  # a quote is kept only if the candidate really said it
     obs = [{"turn_id": o.get("turn_id"), "quote": ok_q(o), "offset": off.get(o.get("turn_id"), 0), "tone": o.get("tone", "improve"), "note": o.get("note", ""), "better": str(o.get("better", ""))[:400]} for o in d.get("observations", []) if isinstance(o, dict)]
@@ -819,24 +793,19 @@ Return JSON only: {{"overall": int, "verdict_reason": str, "headline": str, "goo
         if c["classification"] == fnd.VERIFIED_FALSE and c.get("penalty_eligible") and not any(o["turn_id"] == c["turn_id"] and (c.get("evidence") or "")[:20] in o["note"] for o in obs):
             obs.append({"turn_id": c["turn_id"], "quote": "", "offset": c["offset"], "tone": "improve", "note": f"Checked against a public source about the same entity: you said \"{c['claim']}\". {c['evidence']}" + (f" ({c['source_title'] or c['source_url']})" if (c["source_title"] or c["source_url"]) else ""), "better": ""})
     obs.sort(key=lambda o: o["offset"])
-    real = [t for t in turns if t.role == "candidate" and ok_turn(t)]; asked_n = sum(1 for t in turns if t.role == "interviewer" and t.topic != "introductions" and not t.followup) - (1 if turns and turns[-1].role == "interviewer" and turns[-1].topic != "introductions" and not turns[-1].followup else 0)
-    asked_n = max(0, asked_n - n_bad)   # a question whose answer was lost to a transcription failure is neither answered nor unanswered: it leaves the count   # real questions only: not introductions, follow-ups or the closing words nobody answers
-    answered = sum(1 for t in real if len(re.sub(r"^\[[^\]]*\]\s*", "", t.text).split()) >= 5 and "(no answer given)" not in t.text)   # a short but real answer counts
-    comps = clean_competencies(d.get("competencies"), (sess.assessment or {}).get("rubric") or _fallback_rubric(ws), ws.kind, [t.text for t in real])
-    scored = {c["key"]: c["score"] for c in comps if c["score"] is not None}; cw = {c["key"]: c["weight"] for c in comps}
-    eng = scoring.compute(comps, ws.kind, answered, asked_n, pol, ws.position, ws.job_description, n_bad)   # the evidence-based score: every number below is calculated here, none is the evaluator's own overall
-    if eng["overall"] is not None and len(scored) >= 2: score = eng["overall"]
-    elif isinstance(d.get("scores"), dict) and any(isinstance(v, (int, float)) for v in d["scores"].values()) or isinstance(d.get("overall"), (int, float)):   # too little rated evidence: the older blend of the evaluator's category scores
-        score = final_score(d.get("overall"), d.get("scores"), ws.weights(), answered, asked_n, pol["total"]); eng["overall"] = score; eng["fallback"] = True; eng["confidence"] = "low"
-        eng["level"] = scoring.level_for(score)
-    else: score = None   # nothing was assessed: the result is inconclusive, not zero
+    tro = grading.Transcript(turns, ok_turn)
+    evals, review = grading.run_independent(frozen, ws.kind, tro, tr, notes, d, grading.seed_for(sess.pk, frozen.get("hash", "")))   # verified criterion evidence; independent second look where the stakes or the evidence call for one
+    eng = scoring.compute(frozen, evals, pol, n_bad, review)   # every number below is calculated here; the model never supplies an overall score
+    score = eng["overall"]
     idp = identity_of(ws, save=False); eng["identity"] = {"name": idp.get("name"), "status": idp.get("status"), "confidence": ident.confidence(idp), "entity_type": idp.get("entity_type"), "signals": idp.get("signals", [])}
     eng["research"] = fnd.summarise(found); eng["transcription"] = {"candidate_turns": sum(1 for t in turns if t.role == "candidate"), "excluded": n_bad}
+    eng["meta"] = {"evaluated_at": timezone.now().isoformat(timespec="seconds"), "evaluation_model": _model_label(), "prompt_version": rb.PROMPT_VERSION, "rubric_version": frozen.get("rubric_version"), "rubric_hash": frozen.get("hash"), "engine": scoring.ENGINE_VERSION, "frozen_late": bool(frozen.get("frozen_late")),
+                   "independent_passes": review.get("passes", 1), "transcript_hash": fp}
     unverified = [_s(x, 200) for x in (d.get("unverified_claims") if isinstance(d.get("unverified_claims"), list) else []) if _s(x, 200)][:8]
-    summary = str(d.get("summary", "")); plain = clean_plain(d)
-    ev, _ = Evaluation.objects.update_or_create(session=sess, defaults=dict(scores=d.get("scores", {}), summary=summary, observations=obs, overall=score, verdict=(verdict_for(score) if score is not None else "Inconclusive"), breakdown=eng, plain=plain, checks=found, competencies=comps, unverified=unverified,
-                                                                          improvements=d.get("improvements", []), strengths=d.get("strengths", [])))
-    return ev, d.get("category_notes", {})
+    summary = str(d.get("summary", "")); plain = clean_plain(d); comps = _competency_rows(eng)
+    ev, _ = Evaluation.objects.update_or_create(session=sess, defaults=dict(scores=scoring.category_scores(eng), summary=summary, observations=obs, overall=score, verdict=verdict_for(score, eng["status"]), breakdown=eng, plain=plain, checks=found, competencies=comps, unverified=unverified,
+                                                                          improvements=d.get("improvements", []), strengths=d.get("strengths", []), rubric=frozen, status=eng["status"], engine_version=scoring.ENGINE_VERSION, rubric_version=frozen.get("rubric_version", ""), evaluated_at=timezone.now()))
+    return ev, {}
 
 # ---------- Vision Agent ----------
 def vision_review(frames):

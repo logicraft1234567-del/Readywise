@@ -87,55 +87,7 @@ def test_orbit_report_end_to_end_scores_no_penalty():
     fs = [fnd.classify(c, v, SRC_OTHER, orbit(), truth="x") for c, v in claims]
     assert fnd.penalty_policy(fs)["total"] == 0 and fnd.summarise(fs)[fnd.VERIFIED_FALSE] == 0
 
-# --- scoring ---
-def row(key, dim, score, w=5, conf="medium", crit=False, rating="partial", cov=1.0):
-    return {"key": key, "name": key, "weight": w, "rating": rating if score is not None else "insufficient_evidence", "score": score, "evidence": ["e1", "e2"] if score is not None else [], "missing": [],
-            "confidence": conf, "dimension": dim, "critical": crit, "coverage": cov}
-
-PUBLISHED = {
-    "employment": [("Technical", 30), ("Reasoning", 20), ("Execution", 20), ("Communication", 15), ("Judgment", 10), ("Professional", 5)],
-    "startup": [("Technical", 25), ("Reasoning", 15), ("Ownership and shipping", 25), ("Communication", 10), ("Judgment under constraints", 15), ("Why this startup", 10)],
-    "internship": [("Skills and foundations", 20), ("Learning ability and potential", 25), ("Experience and projects", 10), ("Communication", 20), ("Motivation and fit", 15), ("Reliability and attitude", 10)],
-    "graduate": [("Skills and foundations", 20), ("Reasoning", 20), ("Learning ability and potential", 20), ("Communication", 15), ("Motivation and fit", 10), ("Teamwork and attitude", 15)],
-    "admission": [("Academic ability", 25), ("Critical thinking", 25), ("Motivation and fit with the programme", 20), ("Communication", 15), ("Character and maturity", 15)],
-    "scholarship": [("Academic ability", 15), ("Achievement and impact", 25), ("Goals and plan", 15), ("Communication", 20), ("Character and values", 25)],
-    "fellowship": [("Expertise", 25), ("Vision and originality", 20), ("Track record and impact", 20), ("Communication", 15), ("Plan for the fellowship", 10), ("Character and collaboration", 10)],
-    "pitch": [("Market and business case", 20), ("Traction and proof", 20), ("Product knowledge", 10), ("Pitch and story", 25), ("Judgment on risk", 20), ("Honesty and coachability", 5)],
-    "hackathon": [("Technical depth", 30), ("Working result", 25), ("Reasoning", 10), ("Demo and story", 20), ("Judgment", 10), ("Professionalism", 5)],
-    "certification": [("Knowledge of the subject", 55), ("Applying the knowledge", 30), ("Judgment in practice", 15)],
-}
-
-def test_weights_and_labels_are_exactly_the_published_table():
-    for kind, rows in PUBLISHED.items():
-        info, w = scoring.dim_info(kind), scoring.weights_for(kind, "Backend Engineer", "write Go services")
-        assert sorted((info[d][0], w[d]) for d in scoring.dims_for(kind)) == sorted(rows), kind
-        assert sum(w.values()) == 100 and w == scoring.weights_for(kind, "Sales Executive")   # the role never changes the weights
-
-def test_not_assessed_is_never_zero_and_never_penalised():
-    full = scoring.compute([row("t", "technical", 70), row("r", "reasoning", 70)], "employment")
-    assert full["overall"] == 70
-    dims = {d["key"]: d for d in full["dimensions"]}; assert dims["execution"]["state"] == "not_assessed" and dims["execution"]["score"] is None
-    assert scoring.compute([], "employment")["overall"] is None
-
-def test_no_score_floor_and_provisional_when_little_was_assessed():
-    r = scoring.compute([row("t", "technical", 12)], "employment"); assert r["overall"] == 12 and r["confidence"] == "low" and r["provisional"] is True
-
-def test_critical_requirement_states_and_no_failure_without_evidence():
-    cs = [row("a", "technical", 85, crit=True, conf="high"), row("b", "reasoning", 40, crit=True, rating="not_demonstrated", conf="high"), row("c", "execution", None, crit=True),
-          row("d", "judgment", 30, crit=True, conf="low", cov=0.2, rating="partial")]
-    st = {c["key"]: c["status"] for c in scoring.compute(cs, "employment")["critical"]["items"]}
-    assert st == {"a": "met", "b": "not_met", "c": "not_assessed", "d": "not_assessed"}
-
-def test_penalty_is_the_only_deduction_and_is_shown():
-    cs = [row(d, d, 80) for d in scoring.dims_for("employment")]
-    pol = {"items": [{"points": 5, "claim": "x", "reason": "r"}], "total": 5, "skipped": []}
-    r = scoring.compute(cs, "employment", 8, 8, pol); assert r["overall"] == 75 and r["before_penalty"] == 80 and r["penalty"] == 5 and r["penalties"][0]["claim"] == "x"
-    assert scoring.compute(cs, "employment", 8, 8, 99)["overall"] == 80   # a bare number is not a policy: ignored
-
-def test_overall_is_computed_from_dimensions_not_supplied():
-    cs = [row("t", "technical", 90, w=5), row("c", "communication", 50, w=5)]
-    r = scoring.compute(cs, "employment", position="Backend Engineer"); w = r["weights"]; assert w == scoring.weights("employment")
-    assert r["overall"] == round((90 * w["technical"] + 50 * w["communication"]) / (w["technical"] + w["communication"]))
+# (scoring tests live in tests/test_scoring.py, tests/test_scoring_pipeline.py and tests/test_calibration.py)
 
 # --- transcripts ---
 def test_english_expected_vietnamese_or_german_is_unreliable():

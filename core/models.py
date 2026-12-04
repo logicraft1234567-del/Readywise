@@ -104,7 +104,10 @@ class Evaluation(models.Model):
     overall = models.IntegerField(null=True, blank=True)       # the interview score out of 100
     plain = models.JSONField(default=dict, blank=True)   # the plain-language report the candidate reads first: headline, what went well, top priorities to improve, next steps
     breakdown = models.JSONField(default=dict, blank=True)   # how the score was built (scoring.compute): dimensions, confidence, coverage, critical requirements
-    verdict = models.CharField(max_length=40, blank=True, default=""); checks = models.JSONField(default=list, blank=True)   # facts the candidate stated that the online check found wrong or unsupported
+    rubric = models.JSONField(default=dict, blank=True)   # the frozen rubric this result was scored against (services/rubric.py): reports stay reproducible when the engine changes
+    status = models.CharField(max_length=14, default="final")   # final / provisional / inconclusive; a provisional score is never presented as a definitive result
+    engine_version = models.CharField(max_length=24, blank=True, default=""); rubric_version = models.CharField(max_length=32, blank=True, default=""); evaluated_at = models.DateTimeField(null=True, blank=True)
+    verdict = models.CharField(max_length=60, blank=True, default=""); checks = models.JSONField(default=list, blank=True)   # facts the candidate stated that the online check found wrong or unsupported
 
 class MemoryItem(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE); category = models.CharField(max_length=20)

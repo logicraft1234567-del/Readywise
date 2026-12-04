@@ -27,16 +27,10 @@ def test_candidate_chooses_only_when_research_cannot_say(ws):
 def test_research_size_wins_over_candidate_choice(ws):
     panelplan.allocate(ws, size=3); ws.refresh_from_db(); assert ws.panel.count() == 1
 
-def test_fallback_score_out_of_100():
-    w = {"technical": 5, "communication": 5}
-    assert agents.final_score(80, {"technical": 80, "communication": 80}, w, 8, 8) == 80
-    assert agents.final_score(80, {"technical": 80}, w, 2, 8) <= 40            # most questions unanswered: capped
-    assert agents.final_score(80, {"technical": 80}, w, 8, 8, 6) == 80 - 6          # a documented verified penalty costs points
-    assert agents.final_score(None, {}, w, 0, 0) == 0
-    assert agents.final_score(30, {"technical": 30}, w, 8, 8) == 30             # no artificial floor: a weak performance is scored as weak
-    assert agents.final_score(99, {"technical": 99}, w, 8, 8) == 98             # the very top of the scale is almost never reached
-    assert agents.final_score(75, {"technical": 75}, w, 3, 8) == 60             # many questions skipped: held at 60
-    assert agents.verdict_for(88) == "Outstanding" and agents.verdict_for(30) == "Not ready"
+def test_verdict_uses_the_performance_bands_and_labels_provisional_results():
+    assert agents.verdict_for(95) == "Exceptional" and agents.verdict_for(80) == "Strong" and agents.verdict_for(65) == "Competent" and agents.verdict_for(45) == "Developing"
+    assert agents.verdict_for(25) == "Weak" and agents.verdict_for(5) == "Insufficient demonstrated performance" and agents.verdict_for(None) == "Inconclusive"
+    assert agents.verdict_for(80, "provisional") == "Strong (provisional)"
 
 def test_factcheck_parses_and_downgrades(monkeypatch, ws):
     monkeypatch.setattr(ai, "call", lambda *a, **k: (json.dumps({"claims": ["GPU price is $3,100", "I never said that"]}), []))     # step 1: pick the claims
@@ -67,7 +61,7 @@ def test_agenda_decides_the_speaker_and_verified_facts_reach_the_panel(ws, monke
         return json.dumps({"speaker_id": panel[2].id, "move": "advance", "interject": False, "text": "How much will your parents pay, exactly?", "heard": "", "topic": "x", "followup": False, "end": False, "notes": {"claims": ["parents will pay one million dollars"], "gaps": []}}), []
     monkeypatch.setattr(ai, "call", fake)
     for _ in panel: agents.next_turn(s, 5)          # introductions
-    s.refresh_from_db(); assert [a["area"] for a in s.agenda] == ["Motivation", "Funding", "Ties"]
+    s.refresh_from_db(); assert [a["area"] for a in s.agenda][:3] == ["Motivation", "Funding", "Ties"]   # the panel's plan, then the rubric's remaining dimensions
     Turn.objects.create(session=s, role="candidate", text="I want to study computer science because I love building things and I plan to return home after.", offset=30,
                         factcheck={"claims": [{"claim": "tuition is 1 million dollars", "verdict": "wrong", "truth": "Typical US master's tuition is $30,000 to $60,000 a year (2026)", "source": "studyportals"}]})
     t, end, intro = agents.next_turn(s, 40)

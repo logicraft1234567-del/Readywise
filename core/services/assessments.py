@@ -84,7 +84,7 @@ PLANS = {
 }
 DEFAULT_PLAN = [("panel", 1), ("behavioural", 1), ("role_skills", 1), ("case", 2), ("rapid_fire", 2), ("cross_exam", 2), ("roleplay", 3), ("presentation", 3)]
 
-TIER_DEFAULT = 1
+TIER_DEFAULT = 3   # every stage defined for the interview type runs in every interview
 CLOSING_RESERVE = 0.0   # the room's own closing window (agents.close_window) sits inside the last stage, so stages cover the whole chosen length
 
 
@@ -118,12 +118,41 @@ def chosen(ws, at_tier=None):
     return out
 
 
+TALK_FLOOR = 2.0   # minutes: the least a conversation stage is given when the interview is short; it still runs
+
+
+def floor(key):
+    """The least time a stage needs. A hands-on task needs its full minimum; a conversation stage can be run in a couple of minutes."""
+    c = CATALOGUE[key]; return c["minutes"] if c["mode"] == "build" else min(c["minutes"], TALK_FLOOR)
+
+
+def min_minutes(ws, at_tier=None):
+    """The shortest interview in which EVERY stage of this interview can run."""
+    return sum(floor(k) for k in chosen(ws, at_tier))
+
+
+def full_length(ws, at_tier=None):
+    """min_minutes rounded up to a whole 5 minutes: the length an interview must have so that nothing is left untested."""
+    m = min_minutes(ws, at_tier); return int(-(-m // 5) * 5)
+
+
+def ensure_full_length(ws):
+    """Raises the interview's length when it is too short for every stage. Returns (old, new) when it changed, otherwise None. Nothing is ever dropped to make a short interview fit."""
+    old = int(ws.duration or 30); need = full_length(ws)
+    if old >= need: return None
+    ws.duration = need; ws.save(update_fields=["duration"]); return (old, need)
+
+
 def plan_for(ws, at_tier=None):
-    """Divides the chosen length between the stages. Stages that cannot get their minimum are dropped from the end, so the plan always fits."""
+    """Divides the chosen length between the stages. Every conversation stage is always kept (squeezed towards its floor if the interview is short; ensure_full_length
+    normally lengthens the interview first). Only a hands-on task that cannot get its full minimum is dropped, last one first."""
     total = max(5, int(ws.duration or 30)); keys = chosen(ws, at_tier)
-    while len(keys) > 1 and sum(CATALOGUE[k]["minutes"] for k in keys) > total: keys.pop()
+    while len(keys) > 1 and sum(floor(k) for k in keys) > total:
+        drop = next((k for k in reversed(keys) if CATALOGUE[k]["mode"] == "build"), None)
+        if drop is None: break
+        keys.remove(drop)
     wsum = sum(CATALOGUE[k]["weight"] for k in keys); mins = {}
-    for k in keys: mins[k] = max(CATALOGUE[k]["minutes"], total * CATALOGUE[k]["weight"] / wsum)
+    for k in keys: mins[k] = max(floor(k), total * CATALOGUE[k]["weight"] / wsum)
     scale = total / sum(mins.values())
     out = []; clock = 0.0
     for i, k in enumerate(keys):

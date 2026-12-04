@@ -1,3 +1,33 @@
+# One panel, one interview: memory, up to five interviewers, every assessment tested (Dec 4 2026)
+
+## 1. The panel remembers the whole conversation (no more "what is your name?" twice, no restart)
+- Cause: every interviewer is a separate live session. A colleague taking the floor got only the last 14 lines (2,200 characters) and nothing about what was already settled, so a new interviewer could re-ask the name, ask for the pitch again, or "start over" after a badly transcribed answer.
+- Now every hand-over carries the WHOLE conversation (up to 9,000 characters) plus a server-built "ALREADY SETTLED" block: the name the candidate asked to be called (found in what they said), that they have already presented, areas finished, areas they declined. New shared rules (`CONTINUITY` in `live.py`): never restart, never ask for the name or the pitch again, ask only for the missing piece of an unclear answer, a refusal is an answer, speak only to the candidate. Only the lead asks for the name, once.
+- Interviewer lines where the model narrated its own instructions ("I am silent and yield the floor", "the user requested that I close the interview based on the system prompt...") are dropped in the browser and again on the server (`panelflow.is_leak`). They were showing up in the transcript.
+
+## 2. Up to five interviewers, all in the meeting the whole time, no waiting between them
+- `MAX_PANEL` is 5 (`live.py`, `panelplan.py`, `choose_panel`, the "how many interviewers" buttons). Five male and five female voices so nobody shares a voice.
+- Hand-over used to wait for the speaker to finish, wait 400 ms, then give the colleague the floor. Now the colleague gets the floor the moment the hand-over line is spoken; their first words queue behind it, so there is no silence. Hand-over lines are under ten words ("Priya, over to you."). The speaker's last words are still heard and saved under THEIR name.
+- All interviewers stay connected for the whole call (a keep-warm check reopens any idle connection every 12 s, so a hand-over never waits for a reconnect). The lead introduces everyone together in one sentence; nobody is welcomed or introduced again. The screen says "<name> is up next" instead of "joining".
+
+## 3. Every assessment is tested, one by one
+- The server now runs the agenda during live interviews (`POST /room/<id>/live/agenda/`, `panelflow.py`). The agenda has an item for every dimension of the frozen rubric (the cap grows with the number of dimensions). Items are tested in order, one at a time, with the criteria of that dimension listed so each gets its own question. The owner of the current item gets the floor.
+- An item finishes after enough real answers for the time left, when the candidate declines (never asked again), or when it has used 1.6x its share of the time. When time is short the panel sweeps: one sharp question per remaining item, asked by whoever has the floor, instead of leaving areas untested.
+- `ASSESSMENT_TIER` now defaults to 3: every stage defined for the interview type runs. A too-short interview is lengthened when the session is created (`assessments.ensure_full_length`, the candidate is told), and `plan_for` never drops a conversation stage; only a hands-on task that cannot get its full minimum is dropped. (The 5-minute pitch in the sample report is now 25 minutes, which is why Cross-examination can no longer be "not reached".)
+
+## Tests
+- New: `tests/test_panelflow.py` (pure logic), `tests/js/live.test.js` (mock Gemini sockets: immediate hand-over, full memory, attribution, leak filter, agenda-driven hand-over). Updated: `tests/test_assessments.py` (short interviews keep every conversation stage; interviews are lengthened).
+- Not run here: the Django suite (Django is not installed in this environment) and anything against the real Gemini Live API. Please run `pytest` and one live interview with 3+ interviewers before release.
+
+# Scoring engine rebuild (rubric engine v4)
+
+* Frozen, validated, hashed rubric per interview, built from interview type, role, job description and expected level (`core/services/rubric.py`).
+* Criterion-level evidence evaluator with verified quotations, de-duplication and optional independent second/third evaluation (`core/services/grading.py`).
+* Deterministic Python scoring in three levels; performance, coverage, confidence and critical status (MET / NOT_MET / NOT_ASSESSED) reported separately; provisional vs final (`core/services/scoring.py`).
+* Report shows weights, dimensions, criteria, evidence, missing evidence, coverage, confidence, critical status and rubric version (`core/templates/core/_score_v4.html`).
+* Calibration framework and `manage.py calibrate`; migration `0027_scoring_engine_v4`; docs in `docs/SCORING_ENGINE.md`.
+* Fixed: `weights_for` ignored roles; generic dimension fallback; legacy fallback score; answer/word-count caps; model-supplied overall score; unsupported scores; duplicate evidence.
+
 # Panel ready before Enter, end-interview recovery, floating menu, 8 new interviewers (Dec 3 2026)
 
 ## 1. The panel is in the room before you press Enter

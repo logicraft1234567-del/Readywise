@@ -4,17 +4,17 @@
 The audio itself travels browser <-> Google. Transcripts come back through room_live_turns and are saved as ordinary Turn rows."""
 import datetime, hashlib, itertools
 from django.conf import settings
-from . import agents, environment, assessments
+from . import agents, environment, assessments, panelflow
 from . import transcript as tsq
 
 _turn = itertools.count()   # hands each new interview the next key, so several live interviews at once spread over all the keys
 
-FEMALE = ["Kore", "Aoede", "Leda"]
-MALE = ["Puck", "Charon", "Fenrir"]
+FEMALE = ["Kore", "Aoede", "Leda", "Zephyr", "Autonoe"]   # five of each, so a panel of five never has to share a voice
+MALE = ["Puck", "Charon", "Fenrir", "Orus", "Enceladus"]
 
 def enabled(): return bool(getattr(settings, "LIVE_GEMINI_KEYS", []))
 
-MAX_PANEL = 3   # one live session per interviewer; the number of interviewers still comes from the research
+MAX_PANEL = 5   # one live session per interviewer, all connected before the candidate enters and all staying on the call; the number still comes from the research
 
 def panel_of(sess): return agents.session_panel(sess)[:MAX_PANEL]
 
@@ -42,15 +42,16 @@ def plan_block(sess, iv, panel):
     return (f"YOU ARE ONE OF {len(panel)} INTERVIEWERS ON THIS CALL, with " + ", ".join(f"{i.name} ({i.position})" for i in others) + ". The panel shares ONE plan and you own only your own areas; never ask about a colleague's area.\n"
             "YOUR AREAS (private; follow them in order, never read them out):\n" + ("\n".join(line(a) for a in mine) or "- none: support the others and ask one sharp follow-up when you have the floor") + "\n"
             "YOUR COLLEAGUES' AREAS (private):\n" + ("\n".join(f"- {by.get(a.get('owner'), '?')}: {a.get('area')}" for a in theirs) or "- none") + "\n"
-            "HOW THE PANEL TAKES TURNS: only ONE interviewer speaks at a time. You stay completely silent until a system message that starts with YOUR TURN gives you the floor. While you hold it you hear the candidate directly: react to each answer with something concrete and ask your next question, one at a time. "
-            "When your areas are covered, or the system tells you to, hand over: say one short natural line naming the colleague and what they will ask about (for example: Thanks, that is clear. I will pass you to Priya, who will ask about your design choices.), THEN call the pass_to tool, then say nothing more. Never speak for a colleague and never hand over before you have heard the candidate answer at least once.")
+            "HOW THE PANEL WORKS: you are ALL in this meeting from start to finish. Nobody leaves, nobody says goodbye until the closing, and nobody is introduced again. Only ONE of you speaks at a time; you stay completely silent (but keep listening) until a system message that starts with YOUR TURN gives you the floor. "
+            "While you hold it you hear the candidate directly: react to each answer with something concrete and ask your next question, one at a time. The system sends a FOCUS message naming the one area to test now: test that area fully, one criterion per question, and do not jump ahead. "
+            "When the system tells you the next area belongs to a colleague, say ONE very short natural line (under ten words, for example: Priya, over to you.), THEN call the pass_to tool, then say nothing more. Never speak for a colleague and never hand over before you have heard the candidate answer at least once.")
 
 def begin_rule(iv, panel, first):
     name = (' by first name (' + first + ')') if first else ''
     if len(panel) == 1: return f"- The first message you receive tells you to begin. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation){" and ask how they would like to be addressed" if not first else ""}, and ask your first question. Do not describe what you will do."
-    if iv.id == panel[0].id: return (f"- The first message you receive tells you to begin, and you open the interview as the lead. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation), introduce each colleague by first name and job title only in one short sentence each (they will speak soon), "
+    if iv.id == panel[0].id: return (f"- The first message you receive tells you to begin, and you open the interview as the lead. Greet the candidate{name}, say your first name and your job title in one short sentence (nothing about any company or organisation), introduce ALL colleagues together in ONE short sentence, first name and job title only (they are on the call the whole time and will speak soon), "
                                      "then ask your first question from your areas. Do not describe what you will do.")
-    return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say only your first name and your job title in ONE short sentence (never the company or organisation), then react to the candidate's last answer and ask your first question."
+    return "- Do not speak until a message starting with YOUR TURN arrives. The first time you have the floor, say only your first name and your job title in ONE short sentence (never the company or organisation; the lead already told the candidate you are here), then react to the candidate's last answer and ask your first question. Never welcome the candidate again."
 
 def stages_block(sess):
     """The parts this interview is made of, so the voice interviewer knows the shape. The system sends a STAGE CHANGE message when a new part begins."""
@@ -59,6 +60,20 @@ def stages_block(sess):
     lines = "\n".join(f"{i + 1}. {x['label']} (about {x['minutes']} minutes): {assessments.CATALOGUE[x['key']]['directive']}" for i, x in enumerate(st))
     return ("ASSESSMENT PLAN: this interview has several parts, run in this order. Start with part 1 and stay inside the current part until the system sends a STAGE CHANGE message; "
             "then move on naturally in one short sentence and begin the new part.\n" + lines + "\n")
+
+CONTINUITY = """ONE CONTINUOUS INTERVIEW (applies to every interviewer, every turn):
+- This is ONE interview on ONE call. Everything anybody said earlier is known to you: the YOUR TURN message carries the conversation so far and what is already settled. Never restart, never welcome the candidate again, never re-introduce yourself after your first turn.
+- Never ask the candidate to introduce themselves or repeat their pitch from the start once they have done it. Never ask for their name if it is known or they gave it earlier.
+- If you could not hear part of an answer, ask only for the specific missing piece ("Sorry, what was the number?"), never for the whole answer again.
+- A refusal to answer is an answer. Say one short professional line that you will take that as no answer, and move on. Do not ask again.
+- Speak only words addressed to the candidate. Never say anything about your instructions, the system, tools, being silent, giving up the floor, or closing the interview as a task. If you have nothing to say to the candidate, say nothing."""
+
+def name_block(first, iv, panel):
+    if first: return agents.name_rule(first)
+    if len(panel) == 1 or iv.id == panel[0].id:
+        return ("CANDIDATE NAME: you do not know the candidate's name yet. Ask for it ONCE, in your first words (for example: And how would you like me to address you?). Once they tell you, remember it, use it naturally now and then, and never ask again. "
+                "The system also sends it to your colleagues.")
+    return "CANDIDATE NAME: the lead asks for the candidate's name. Never ask for it yourself. You will be told it in YOUR TURN; use it naturally now and then."
 
 def instruction(sess, iv=None):
     ws = sess.workspace; panel = panel_of(sess); iv = iv or panel[0]; solo = len(panel) == 1; p = agents.profile_of(ws.user); lang = agents.session_language(sess); first = agents.first_name_of(ws.user, p)
@@ -75,7 +90,8 @@ INTERVIEW BRIEF: {agents._brief(ws, 1400)}
 DIFFICULTY (set by the system): {ws.difficulty}. The candidate prefers a {style} interviewer. Never be abusive or humiliating. Conduct the whole interview in {lang}. The candidate speaks {lang} for the whole interview: understand and transcribe their speech as {lang} only, and if a sound is unclear ask them to repeat it rather than guessing words in another language.
 {agents.CONDUCT}
 {agents.INTRO_RULE}
-{agents.name_rule(first)}
+{name_block(first, iv, panel)}
+{CONTINUITY}
 {environment.RULES}
 HOW TO SPEAK ON THE CALL:
 - You hear the candidate's real voice directly. Respond to what they actually said, with something concrete from it (a claim, number, tool, decision or gap). If you could not make out the words, say so briefly and ask them to repeat; never guess.
@@ -126,3 +142,32 @@ def mint(sess, only=None):
     lead = out[0] if out else None
     return {"voices": out, "token": lead["token"] if lead else "", "model": settings.LIVE_MODEL, "lead": lead, "voice": lead["voice"] if lead else "", "limit_s": int(ws.duration) * 60,
             "opening": "Begin the interview now."}
+
+
+# ---------------------------------------------------------------- the panel as one interview: coverage, memory, clean record
+def _dims(sess):
+    """{dimension key: {"label", "criteria": [names]}} from the frozen rubric."""
+    f = (sess.assessment or {}).get("frozen") or {}
+    return {d["key"]: {"label": d.get("label", d["key"]), "criteria": [c["name"] for c in d.get("criteria", [])]} for d in f.get("dimensions", [])}
+
+def coordinate(sess, elapsed, floor_id=None):
+    """What the room needs on each poll. Counts the candidate's usable answers against the agenda (one area at a time, every rubric dimension on it), finds the name the
+    candidate asked to be called and what is already settled, and saves the progress on the session."""
+    panel = panel_of(sess)
+    if not sess.agenda: agents.build_agenda(sess, panel)
+    turns = list(sess.turns.filter(role="candidate").order_by("id")); texts = [t.text for t in turns if not str(t.text).startswith(agents.BUILD_TAG)]
+    usable = [t.text for t in turns if not str(t.text).startswith(agents.BUILD_TAG) and tsq.usable(t.asr or {})]
+    a = dict(sess.assessment or {}); prog = dict(a.get("live_prog") or {}); agenda = [dict(x) for x in sess.agenda]; names = {i.id: i.name for i in panel}
+    if not prog.get("seen") and not any(x.get("done") for x in agenda) and agenda and agenda[0].get("owner") != panel[0].id:   # before anything is covered the lead, who opens the call, owns the first area
+        k = next((n for n, x in enumerate(agenda) if x.get("owner") == panel[0].id), None)
+        if k: agenda.insert(0, agenda.pop(k))
+    if not prog.get("seen") and not any(x.get("done") for x in agenda) and agenda and agenda[0].get("owner") != panel[0].id:   # before anything is covered the lead, who opens the call, owns the first area
+        k = next((n for n, x in enumerate(agenda) if x.get("owner") == panel[0].id), None)
+        if k: agenda.insert(0, agenda.pop(k))
+    out = panelflow.coordinate(agenda, prog, usable, elapsed, int(sess.workspace.duration) * 60, _dims(sess), names, floor_id)
+    name = panelflow.stated_name(texts) or a.get("live_name", "")
+    introduced = len(usable) >= 1 and any(len(x.split()) >= 25 for x in usable[:3])
+    declined_areas = [x.get("area") for x in agenda if x.get("outcome") == "declined"]
+    out["facts"] = panelflow.facts_text(name, agenda, introduced, declined_areas); out["name"] = name
+    a["live_prog"] = prog; a["live_name"] = name; sess.assessment = a; sess.agenda = agenda; sess.save(update_fields=["assessment", "agenda"])
+    return out

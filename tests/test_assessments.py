@@ -43,9 +43,21 @@ def test_a_technical_stage_only_runs_for_a_technical_role():
     assert "system_design" not in A.chosen(ws_of("startup", 45, "Sales Lead"), 3)
 
 
-def test_a_short_interview_drops_late_stages_instead_of_squeezing_them_to_nothing():
-    st = A.plan_for(ws_of("employment", 8, "Software Engineer"), 3)
-    assert 1 <= len(st) <= 2 and all(s["minutes"] >= 3 for s in st)
+def test_a_short_interview_keeps_every_conversation_stage_and_only_drops_a_task_that_cannot_fit():
+    w = ws_of("employment", 8, "Software Engineer"); st = A.plan_for(w, 3)
+    assert {"panel", "behavioural", "role_skills", "case", "rapid_fire", "roleplay", "presentation", "cross_exam"} <= {s["key"] for s in st}
+    assert "technical_task" not in {s["key"] for s in st} and st[-1]["end"] == 8 * 60
+
+
+def test_an_interview_is_lengthened_until_every_stage_can_run():
+    class W(object):
+        saved = None
+        def save(self, update_fields=None): W.saved = update_fields
+    w = W(); w.kind = "pitch"; w.duration = 5; w.position = "Founder"; w.title = "Orbit"; w.research = {}
+    changed = A.ensure_full_length(w)
+    assert changed == (5, A.full_length(w)) and w.duration == A.full_length(w) and W.saved == ["duration"]
+    assert {s["key"] for s in A.plan_for(w)} == set(A.chosen(w))   # nothing dropped
+    assert A.ensure_full_length(w) is None
 
 
 def test_the_candidate_never_sees_the_interviewers_instructions():

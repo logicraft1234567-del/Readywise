@@ -12,20 +12,20 @@ def test_whole_interview_from_first_word_to_report(db, client, monkeypatch, sett
                                  research={"assessment": {"build": "none", "status": "confirmed"}, "topics": [{"label": "System design", "importance": 9}], "panel": {"found": True, "count": 1, "roles": ["Engineering manager"], "why": "x", "status": "confirmed"},
                                            "required_documents": [{"key": "cv_extra", "label": "Portfolio", "why": "work samples", "must": True}]})
     panelplan.allocate(w); s = Session.objects.create(workspace=w); panel = agents.session_panel(s); assert len(panel) == 1
-    rub = [{"key": "tech_depth", "name": "Technical depth", "looks_like": "why not just what", "weight": 9}, {"key": "ownership", "name": "Ownership", "looks_like": "what I did", "weight": 6}, {"key": "judgment", "name": "Judgment", "looks_like": "trade-offs", "weight": 5}]
-    items = [{"owner": panel[0].id, "area": a, "competency": c, "goal": "g"} for a, c in (("System design", "tech_depth"), ("Team contribution", "ownership"), ("Incident handling", "judgment"))]
-    A = lambda **k: dict({"said": "s", "demonstrates": "d", "evidence": ["e"], "unknown": [], "sufficient": True, "competency": "tech_depth", "status": "established", "contradiction": ""}, **k)
+    rub = [{"key": "technical_competence", "name": "Technical depth", "looks_like": "why not just what", "weight": 9}, {"key": "professionalism", "name": "Ownership", "looks_like": "what I did", "weight": 6}, {"key": "judgment", "name": "Judgment", "looks_like": "trade-offs", "weight": 5}]
+    items = [{"owner": panel[0].id, "area": a, "competency": c, "goal": "g"} for a, c in (("System design", "technical_competence"), ("Team contribution", "professionalism"), ("Incident handling", "judgment"))]
+    A = lambda **k: dict({"said": "s", "demonstrates": "d", "evidence": ["e"], "unknown": [], "sufficient": True, "competency": "technical_competence", "status": "established", "contradiction": ""}, **k)
     turn_replies = [
         {"speaker_id": panel[0].id, "move": "followup", "text": "How many engineers worked on it with you?", "notes": {"claims": ["ledger on Postgres 9"], "gaps": []}, "assessment": A(sufficient=False, status="partial", unknown=["scale", "team"])},
-        {"speaker_id": panel[0].id, "move": "advance", "text": "What happened when the primary failed?", "notes": {"claims": ["worked alone"], "gaps": []}, "assessment": A(competency="ownership", status="partial", sufficient=True)},
-        {"speaker_id": panel[0].id, "move": "followup", "text": "Earlier you said nobody else touched it. Who was on the failover?", "notes": {"claims": [], "gaps": []}, "assessment": A(competency="ownership", contradiction="said alone, then said a team of three helped", status="concern", sufficient=False)},
-        {"speaker_id": panel[0].id, "move": "advance", "text": "Tell me about the last incident you handled.", "notes": {"claims": [], "gaps": []}, "assessment": A(competency="ownership", status="partial", sufficient=True)},
+        {"speaker_id": panel[0].id, "move": "advance", "text": "What happened when the primary failed?", "notes": {"claims": ["worked alone"], "gaps": []}, "assessment": A(competency="professionalism", status="partial", sufficient=True)},
+        {"speaker_id": panel[0].id, "move": "followup", "text": "Earlier you said nobody else touched it. Who was on the failover?", "notes": {"claims": [], "gaps": []}, "assessment": A(competency="professionalism", contradiction="said alone, then said a team of three helped", status="concern", sufficient=False)},
+        {"speaker_id": panel[0].id, "move": "advance", "text": "Tell me about the last incident you handled.", "notes": {"claims": [], "gaps": []}, "assessment": A(competency="professionalism", status="partial", sufficient=True)},
     ]
     seen = {"prompts": []}; failures = {"left": 1}
     evaluation = {"overall": 62, "verdict_reason": "x", "summary": "Mixed.", "strengths": ["Chose Kafka with a measurement"], "improvements": ["Be consistent about who did what"], "scores": {},
                   "observations": [], "unverified_claims": ["ledger on Postgres 9"],
-                  "competencies": [{"key": "tech_depth", "rating": "partial", "score": 55, "evidence": ["named Kafka with latency numbers"], "missing": ["why not SQS at scale"], "confidence": "medium", "reason": "Some depth, gaps on scale."},
-                                   {"key": "ownership", "rating": "not_demonstrated", "score": 25, "evidence": ["said alone, then described a team of three"], "missing": [], "confidence": "medium", "reason": "Inconsistent account of personal contribution."}]}
+                  "competencies": [{"key": "technical_competence", "rating": "partial", "score": 55, "evidence": ["named Kafka with latency numbers"], "missing": ["why not SQS at scale"], "confidence": "medium", "reason": "Some depth, gaps on scale."},
+                                   {"key": "professionalism", "rating": "not_demonstrated", "score": 25, "evidence": ["said alone, then described a team of three"], "missing": [], "confidence": "medium", "reason": "Inconsistent account of personal contribution."}]}
     def fake(prompt, system=None, json_mode=False, search=False, temperature=0.8, images=None, purpose="research", **kw):
         seen["prompts"].append(prompt)
         if "You chair the briefing" in prompt: return json.dumps({"competencies": rub, "items": items}), []
@@ -50,13 +50,13 @@ def test_whole_interview_from_first_word_to_report(db, client, monkeypatch, sett
     assert Turn.objects.filter(session=s, role="candidate").count() == 3
     ok = post({"answer": None}); assert ok.status_code == 200 and "Earlier you said" in ok.json()["text"]                  # the room retried: the answer was kept, the panel continues, nothing is duplicated
     assert Turn.objects.filter(session=s, role="candidate").count() == 3
-    s.refresh_from_db(); assert s.board["contradictions"] == ["said alone, then said a team of three helped"] and s.assessment["competencies"]["ownership"]["status"] == "concern"
+    s.refresh_from_db(); assert s.board["contradictions"] == ["said alone, then said a team of three helped"] and s.assessment["competencies"]["professionalism"]["status"] == "concern"
     post({"answer": "The failover itself was my call, my colleagues only did the cabling and the monitoring changes."})
     s.refresh_from_db(); assert [i["done"] for i in s.agenda][:2] == [True, True]
 
     jobs.finalize_task(s.pk, [], None); s.refresh_from_db(); assert s.status == "done"
     ev = s.evaluation; assert ev.overall is not None and 0 <= ev.overall <= 100 and ev.verdict
-    assert {c["key"]: c["rating"] for c in ev.competencies} == {"tech_depth": "partial", "ownership": "not_demonstrated", "judgment": "insufficient_evidence"}
+    assert {c["key"]: c["rating"] for c in ev.competencies} == {"technical_competence": "partial", "professionalism": "not_demonstrated", "judgment": "insufficient_evidence"}
     assert ev.checks[0]["truth"].startswith("Postgres 9 reached end of life") and ev.overall <= 62 - 5                      # the wrong fact cost points
     page = client.get(f"/report/{s.pk}/").content.decode()
     assert f'<b>{ev.overall}</b>' in page and "Skill-by-skill assessment" in page and "Not enough evidence" in page and "end of life in 2021" in page

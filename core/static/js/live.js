@@ -13,6 +13,8 @@ const Live = (() => {
   let queue = [], awaiting = false, awaitT = 0, lastVoice = 0, ivCount = 0, factUntil = 0, askingTask = false, taskDone = false, taskTries = 0;
   let pendingHand = null, floorAt = 0, floorExch = 0, forced = false, lastOutAt = 0, handGuard = 0, floorWatch = 0, forceGuard = 0, handing = false;
   let boostUntil = 0;
+  let prev = null, prevUntil = 0, activeOutAt = 0, agendaOn = false, agendaState = null, facts = "", seenSeq = -1;   /* prev: the interviewer who has just handed over, whose last words are still arriving; agenda*: the server's one-by-one coverage plan; facts: what is already settled (name, introductions) */
+  const LEAK = /\b(i am|i'm) (silent|staying silent)\b|\byield(ing)? the floor\b|\bthe (user|system) (requested|asked|told) (that )?(me|i)\b|\bsystem prompt\b|\b(end_interview|pass_to)\b|\bno further action\b/i;   // the model narrating its own instructions is never part of the record
   const api = { active: false };
   /* hooks for the environmental awareness feature (env.js): it can ask who is speaking, hand the interviewer a short private note, and ask for pictures more often for a while */
   api.speakingNow = () => speaking || Date.now() - lastOutAt < 700;
@@ -55,13 +57,13 @@ const Live = (() => {
     outGain.connect(outAn); outAn.connect(outCtx.destination); nextT = 0;
     if (outCtx.state === "suspended") outCtx.resume().catch(() => { });   // some browsers start the speaker context suspended; the interviewer must be audible
   }
-  function play(b64data) {
+  function play(b64data, v) {
     const bin = atob(b64data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const i16 = new Int16Array(u8.buffer, 0, Math.floor(u8.length / 2)), buf = outCtx.createBuffer(1, i16.length, OUT_RATE), ch = buf.getChannelData(0);
     for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 0x8000;
     const s = outCtx.createBufferSource(); s.buffer = buf; s.connect(outGain); nextT = Math.max(nextT, outCtx.currentTime + 0.03); s.start(nextT); nextT += buf.duration;
-    srcs.add(s); s.onended = () => { srcs.delete(s); if (!srcs.size) idle(); }; lastOutAt = Date.now();
-    if (!speaking) { speaking = true; setSpeaker(active.id); setState(active.name + " is speaking"); }
+    s.own = v.id; srcs.add(s); s.onended = () => { srcs.delete(s); const nx = srcs.values().next().value; if (nx) setSpeaker(nx.own); else idle(); }; lastOutAt = Date.now(); if (v === active) activeOutAt = lastOutAt;
+    if (!speaking) { speaking = true; setSpeaker(v.id); setState(v.name + " is speaking"); }
   }
   function idle() { if (!speaking) return; speaking = false; setSpeaker(null); if (!stopping) setState("Listening…"); }
   function cutVoice() { srcs.forEach(s => { s.onended = null; try { s.stop(); } catch (e) { } }); srcs.clear(); nextT = 0; idle(); }   // the candidate spoke over the interviewer
@@ -76,14 +78,15 @@ const Live = (() => {
   }
 
   /* ---------- transcript: kept for the report and shown in the side panel; every interviewer turn is saved under the interviewer who spoke it ---------- */
-  function frag(role, text) {
-    if (!text) return; if (cur && (cur.role !== role || (role === "interviewer" && cur.speaker !== active.id))) endTurn();
-    if (!cur) cur = { role, speaker: role === "interviewer" ? active.id : null, who: role === "candidate" ? "Candidate" : active.name, text: "", node: logMsg(role === "candidate" ? "You" : active.name + ", " + active.position, "", role === "candidate" ? "c" : "i") };
+  function frag(role, text, v) {
+    v = v || active; if (!text) return; if (cur && (cur.role !== role || (role === "interviewer" && cur.speaker !== v.id))) endTurn();
+    if (!cur) cur = { role, speaker: role === "interviewer" ? v.id : null, who: role === "candidate" ? "Candidate" : v.name, text: "", node: logMsg(role === "candidate" ? "You" : v.name + ", " + v.position, "", role === "candidate" ? "c" : "i") };
     cur.text += text; const t = cur.text.replace(/\s+/g, " ").trim(); cur.node.lastChild.textContent = t; caption(t, role === "candidate"); $("msgs").scrollTop = 1e9;
   }
   function endTurn() {
     if (!cur) return; const role = cur.role, t = cur.text.replace(/\s+/g, " ").trim(), who = cur.who, sp = cur.speaker;
-    if (t) { pending.push(role === "interviewer" ? { role, text: t, speaker: sp } : { role, text: t }); history.push({ who, text: t.slice(0, 500) }); if (history.length > 40) history.shift(); } cur = null; flush();
+    if (t && role === "interviewer" && LEAK.test(t)) { try { cur.node.remove(); } catch (e) { } cur = null; return; }   // not words spoken to the candidate: keep it out of the transcript
+    if (t) { pending.push(role === "interviewer" ? { role, text: t, speaker: sp } : { role, text: t }); history.push({ who, text: t.slice(0, 700) }); if (history.length > 150) history.shift(); } cur = null; const saving = flush(); if (role === "candidate" && t) saving.then(() => pollAgenda()).catch(() => { });   // right after an answer is saved the agenda is refreshed: who owns the next area, and what is now settled
     if (t && role === "candidate") { lastCand = t; floorExch++; factUntil = Date.now() + 45000; if (buildAsked && askSent && !buildAnswered && ivCount > askIv) { buildAnswered = true; askingTask = false; maybeTask(t); } }   // a verified correction may arrive in the next few seconds
     if (t && role === "interviewer") { ivCount++; const v = voices.find(x => x.id === sp); if (v) v.spoke = (v.spoke || 0) + 1; maybeTask(); }
   }
@@ -97,30 +100,32 @@ const Live = (() => {
   const others = () => voices.filter(v => v !== active);
   const nextVoice = () => others().find(v => !v.spoke) || voices[(voices.indexOf(active) + 1) % voices.length];
   function handoverText(to, first) {
-    const ctx = history.slice(-14).map(h => h.who + ": " + h.text).join("\n").slice(-2200);
-    return "YOUR TURN. You now have the floor on the call. Conversation so far (private context, never read it out):\n" + (ctx || "(nothing yet)") + "\n"
-      + (first ? "This is the first time you speak: say in ONE short sentence who you are and your role. " : "") + "Then react in a few words to the candidate's last answer if it is relevant and ask ONE question from YOUR areas of the plan. Keep it to one to three short sentences, then stop and listen. You keep the floor until you hand over.";
+    const ctx = history.map(h => h.who + ": " + h.text).join("\n").slice(-9000);   // everything said on the call, not a sample of it
+    return "YOUR TURN. You now have the floor. Everyone stays in the meeting; nobody is welcomed or introduced again. The whole conversation so far (private context, never read it out):\n" + (ctx || "(nothing yet)") + "\n"
+      + (facts ? facts + "\n" : "") + (agendaState && agendaState.focus ? agendaState.focus + "\n" : "")
+      + (first ? "This is the first time you speak: say in ONE short sentence who you are and your role. " : "") + "Then react in a few words to the candidate's last answer if it is relevant and ask ONE question for the FOCUS area. Keep it to one to three short sentences, then stop and listen. You keep the floor until you hand over.";
   }
-  async function doHandover(to, textOverride) {   // wait until the speaker has finished, move the microphone and the camera to the next interviewer, and give them the floor with the conversation so far
+  async function doHandover(to, textOverride, early) {   // move the microphone and the camera to the next interviewer and give them the floor with the conversation so far. early: do not wait for the previous speaker's hand-over line to finish playing; the colleague's first words are queued behind it, so there is no silence between them
     if (handing || stopping || !to || to === active) return; handing = true; const from = active; pendingHand = null; clearTimeout(handGuard); clearTimeout(forceGuard);
     try {
-      await waitQuiet(8000); if (stopping) return;
+      if (!early) await waitQuiet(8000); if (stopping) return;
       try { await ensureOpen(to); } catch (e) { toast(to.name + " could not join the call. " + from.name + " will carry on.", true); sendV(from, { realtimeInput: { text: "Your colleague could not join. Carry on with the interview yourself." } }); return; }
-      active = to; floorAt = Date.now(); floorExch = 0; forced = false; awaiting = true; clearTimeout(awaitT); awaitT = setTimeout(() => { awaiting = false; }, 20000);
-      setSpeaker(null); setState(to.name + " is joining the conversation…");
+      active = to; prev = from; prevUntil = Date.now() + 10000; if (agendaState) seenSeq = agendaState.seq; floorAt = Date.now(); floorExch = 0; forced = false; awaiting = true; clearTimeout(awaitT); awaitT = setTimeout(() => { awaiting = false; }, 20000);
+      if (!speaking) setSpeaker(null); setState(to.name + " is up next…");
       sendV(to, { realtimeInput: { text: textOverride || handoverText(to, !to.spoke) } });
       clearTimeout(floorWatch); floorWatch = setTimeout(async () => {   // the colleague never answered: take the floor back so the interview does not go silent
-        if (stopping || active !== to || lastOutAt > floorAt || closing) return; toast(to.name + " did not respond. " + from.name + " will carry on.", true);
+        if (stopping || active !== to || activeOutAt > floorAt || closing) return; toast(to.name + " did not respond. " + from.name + " will carry on.", true);
         active = from; floorAt = Date.now(); floorExch = 0; sendV(from, { realtimeInput: { text: "Your colleague could not take the floor. Carry on with the interview yourself, with your next question." } });
       }, 18000);
     } finally { handing = false; }
   }
-  function askHandover(why) {   // the coordinator tells the speaker to hand over; if the model does not do it, the coordinator does it
-    if (forced || closing || pendingHand || voices.length < 2) return; forced = true; const to = nextVoice();
-    send({ realtimeInput: { text: `SYSTEM: ${why} Say ONE short natural line handing over to ${to.name}, who will ask about their areas, then call the pass_to tool with colleague "${to.name}". Do not ask the candidate anything first.` } }); awaiting = true; clearTimeout(awaitT); awaitT = setTimeout(() => { awaiting = false; }, 20000);
+  function askHandover(why, target) {   // the coordinator tells the speaker to hand over; if the model does not do it, the coordinator does it
+    if (forced || closing || pendingHand || voices.length < 2) return; forced = true; const to = target || nextVoice();
+    send({ realtimeInput: { text: `SYSTEM: ${why} Say ONE very short natural line (under ten words) handing over to ${to.name}, then call the pass_to tool with colleague "${to.name}". Do not ask the candidate anything first.` } }); awaiting = true; clearTimeout(awaitT); awaitT = setTimeout(() => { awaiting = false; }, 20000);
     clearTimeout(forceGuard); forceGuard = setTimeout(() => { if (!stopping && !closing && active && !handing && forced) doHandover(to); }, 22000);
   }
   function floorPolicy() {   // every interviewer gets to speak: hand over after a few exchanges, or when somebody still has not spoken
+    if (agendaOn) return;   // the server's agenda decides who speaks next; this time-based rule is only the fallback when it is not available
     if (stopping || closing || voices.length < 2 || speaking || awaiting || handing || pendingHand || (typeof BENCH !== "undefined" && BENCH) || Date.now() - lastVoice < 2500) return;
     const held = (Date.now() - floorAt) / 1000, el = (Date.now() - t0) / 1000, unspoken = others().some(v => !v.spoke);
     if (floorExch >= 3 || (held > 170 && floorExch >= 1) || (unspoken && el > meta.limit_s * .25 && floorExch >= 1)) askHandover("Your time with the candidate is up.");
@@ -140,7 +145,7 @@ const Live = (() => {
         const to = voices.find(x => x.name === a.colleague && x !== v);
         if (v !== active || closing || !to) { reply("refused", closing ? "The interview is closing. Do not hand over." : "That colleague is not available. Carry on yourself."); continue; }
         if (floorExch < 1) { reply("refused", "You have not heard the candidate answer yet. Ask your question and listen first."); continue; }
-        reply("ok"); pendingHand = to; clearTimeout(handGuard); handGuard = setTimeout(() => { if (pendingHand) doHandover(pendingHand); }, 9000); continue;   // normally the turn ends first; this covers a missing turnComplete
+        reply("ok"); pendingHand = to; clearTimeout(handGuard); doHandover(to, undefined, true); handGuard = setTimeout(() => { if (pendingHand) doHandover(pendingHand); }, 9000); continue;   // the hand-over line has already been spoken (its audio is queued), so the colleague gets the floor now; the guard only covers a failed start
       }
       if (fc.name !== "end_interview") { reply("unknown tool"); continue; }
       const el = (Date.now() - t0) / 1000, wants = asksToEnd(lastCand);
@@ -153,13 +158,15 @@ const Live = (() => {
     if (m.sessionResumptionUpdate && m.sessionResumptionUpdate.newHandle) v.handle = m.sessionResumptionUpdate.newHandle;
     if (m.goAway) { v.stale = true; if (v === active) reconnect(v); return; }
     if (m.toolCall && m.toolCall.functionCalls) onTool(v, m.toolCall.functionCalls);
-    if (v !== active) return;   // only the interviewer with the floor is heard, shown and saved
+    const tail = v === prev && Date.now() < prevUntil;   // the interviewer who just handed over: the end of their last line is still arriving and must be heard and saved under their name
+    if (v !== active && !tail) return;   // otherwise only the interviewer with the floor is heard, shown and saved
     const c = m.serverContent; if (!c) return;
-    if (c.interrupted) { cutVoice(); endTurn(); }
-    if (c.modelTurn && c.modelTurn.parts) c.modelTurn.parts.forEach(p => { if (p.inlineData && p.inlineData.data && !stopping) play(p.inlineData.data); });
-    if (c.inputTranscription && c.inputTranscription.text) frag("candidate", c.inputTranscription.text);
-    if (c.outputTranscription && c.outputTranscription.text) frag("interviewer", c.outputTranscription.text);
+    if (c.interrupted && v === active) { cutVoice(); endTurn(); }
+    if (c.modelTurn && c.modelTurn.parts) c.modelTurn.parts.forEach(p => { if (p.inlineData && p.inlineData.data && !stopping) play(p.inlineData.data, v); });
+    if (c.inputTranscription && c.inputTranscription.text && v === active) frag("candidate", c.inputTranscription.text, v);
+    if (c.outputTranscription && c.outputTranscription.text) frag("interviewer", c.outputTranscription.text, v);
     if (c.turnComplete) {
+      if (v !== active) { if (cur && cur.speaker === v.id) endTurn(); return; }
       awaiting = false; endTurn();
       if (closing) setTimeout(() => { const wait = () => srcs.size ? setTimeout(wait, 300) : finish(false, endReason); wait(); }, 800);
       else if (pendingHand) { const to = pendingHand; setTimeout(() => doHandover(to), 400); }
@@ -211,6 +218,20 @@ const Live = (() => {
       }
     } catch (e) { }
     stageBusy = false;
+  }
+  async function pollAgenda() {   // every dimension of the rubric is tested, one area at a time, in order. The owner of the current area has the floor; the server also tells us what is already settled
+    if (stopping || closing || reconnecting) return;
+    let r; try { r = await post(`/room/${SID}/live/agenda/`, { floor: active ? active.id : null }); } catch (e) { return; }
+    if (!r || !r.ok) return; agendaOn = true; agendaState = r; if (r.facts) facts = r.facts;
+    if (!r.focus || r.seq === seenSeq || handing || pendingHand || awaiting || speaking || Date.now() - lastVoice < 2500) return;   // applied when everyone is quiet; tried again on the next poll
+    const to = voices.find(v => v.id === r.owner);
+    if (to && to !== active && voices.length > 1) { if (floorExch < 1 || forced) return; askHandover(`The next area, area ${r.index} of ${r.n}, belongs to ${to.name}.`, to); return; }
+    if (!to && !r.all_done && voices.length > 1) return;
+    seenSeq = r.seq; enqueue(r.focus, "focus", true);
+  }
+  function keepWarm() {   // every interviewer stays connected for the whole interview, so a hand-over never has to wait for a reconnect
+    if (stopping || closing || handing) return;
+    voices.forEach(v => { if (v === active || v.warming) return; if (!v.ws || v.ws.readyState !== 1 || v.stale) { v.warming = true; reopen(v).catch(() => { }).finally(() => { v.warming = false; }); } });
   }
   async function pollFacts() {   // the fact-check runs on the server; a wrong or implausible claim is passed to the interviewer who holds the floor, once
     if (stopping || Date.now() > factUntil || queue.some(q => q.kind === "fact")) return;
@@ -303,7 +324,7 @@ const Live = (() => {
       if (late || voices.length !== n0) { keepPanel(); buildStage(); layoutSquares(); }
     } catch (e) { dropVoices(); cleanup(); prepared = null; toast((e && e.message ? e.message : "The live voice is unavailable") + " Using the standard interview."); return false; }
     api.active = true; document.body.classList.add("live-on"); setState("Listening…"); floorAt = Date.now(); floorExch = 0; active.spoke = 0;
-    send({ realtimeInput: { text: meta.opening } }); startFrames(); raf = requestAnimationFrame(loop); timers.push(setInterval(pump, 600), setInterval(pollFacts, 4000), setInterval(pollStage, 6000), setInterval(floorPolicy, 4000));
+    send({ realtimeInput: { text: meta.opening } }); pollAgenda(); startFrames(); raf = requestAnimationFrame(loop); timers.push(setInterval(pump, 600), setInterval(pollFacts, 4000), setInterval(pollStage, 6000), setInterval(floorPolicy, 4000), setInterval(pollAgenda, 4000), setInterval(keepWarm, 12000));
     const lim = meta.limit_s; timers.push(setTimeout(startClosing, Math.max(30, lim - 90) * 1000));
     timers.push(setTimeout(() => finish(), (lim + 75) * 1000));   // safety net if the closing never completes
     return true;

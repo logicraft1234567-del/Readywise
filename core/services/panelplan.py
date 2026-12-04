@@ -1,12 +1,12 @@
 """ReadyWise decides who sits on the panel, how hard it is and the session mode. The panel SIZE comes from the research first (the real process for this
 organisation and role: one visa officer, a three-person panel, a founder and a CTO...). Only when the research cannot say does the candidate get to choose
-1, 2 or 3 interviewers; even then ReadyWise picks WHICH interviewers from the available ones, by fit with the role."""
+1 to 5 interviewers; even then ReadyWise picks WHICH interviewers from the available ones, by fit with the role."""
 import re
 from django.db.models import Q
 from . import ai, kinds
 from ..models import Interviewer, MemoryItem, CAT_LABEL
 
-LEVELS = ["standard", "advanced", "expert"]; MAX_PANEL = 3
+LEVELS = ["standard", "advanced", "expert"]; MAX_PANEL = 5
 
 def pool(ws): return Interviewer.objects.filter(Q(owner=None) | Q(owner=ws.user))
 

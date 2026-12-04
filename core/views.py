@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import *
 import logging
-from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment, assessments
+from .services import agents, ai, logic, docs, tts, stt, storage, kinds, panelplan, langs, wizard, factcheck, planner, live, schedule, environment, assessments, panelflow
 from .services import transcript as tsq, findings as fnd
 from . import jobs
 
@@ -359,7 +359,7 @@ def do_allocate(request, pk):
     ws = mine(Workspace, request, pk)
     try: size = int(json.loads(request.body or b"{}").get("size") or 0) or None
     except (ValueError, TypeError, AttributeError): size = None
-    if size and not panelplan.research_size(ws): ws.allocation = dict(ws.allocation or {}, chosen=max(1, min(3, size))); ws.save(update_fields=["allocation"])   # the candidate only chooses when the research could not tell
+    if size and not panelplan.research_size(ws): ws.allocation = dict(ws.allocation or {}, chosen=max(1, min(5, size))); ws.save(update_fields=["allocation"])   # the candidate only chooses when the research could not tell
     panelplan.allocate(ws, use_ai=bool(ws.research), size=size if not panelplan.research_size(ws) else None); return JsonResponse({"ok": True, "size": ws.panel.count()})
 
 @login_required
@@ -458,6 +458,8 @@ def new_session(request, pk):
     sc = schedule.status(ws)
     if sc["passed"]: messages.error(request, schedule.CLOSED.format(when=sc["when"])); return redirect(f"/w/{ws.pk}/#interview")
     if not ws.panel.exists(): panelplan.allocate(ws)
+    grown = assessments.ensure_full_length(ws)   # every assessment stage must be able to run: a too-short interview is lengthened, never trimmed
+    if grown: messages.info(request, f"The interview is now {grown[1]} minutes (it was {grown[0]}) so that every assessment of this interview can be run.")
     s = Session.objects.create(workspace=ws, mode=panelplan.choose_mode(ws)[0]); return redirect("room", pk=s.pk)
 
 def _iv(i): return {"id": i.id, "name": i.name, "position": i.position, "image": f"/static/{i.image}", "gender": i.gender, "pitch": i.pitch, "rate": i.rate}
@@ -650,7 +652,11 @@ def report(request, pk):
     skills = [{"label": l, "score": ev.scores.get(c)} for c, l in CATS if ev and isinstance(ev.scores.get(c), (int, float)) and wt.get(c, 5) >= 3]
     checks = [fnd.migrate_legacy(c) for c in (ev.checks if ev else []) if isinstance(c, dict)]
     bd = (ev.breakdown or {}) if ev else {}
-    ctx_ = {"s": s, "ws": s.workspace, "ev": ev, "rp": rp, "skills": skills, "stage_report": assessments.report(s) if len(s.stages or []) > 1 else [], "turns": s.turns.select_related("speaker"),
+    if bd.get("version") == 4:   # the new engine: criteria with their evidence; percentages for display only
+        rv = bd.get("review") or {}
+        if rv.get("agreement") is not None: rv["agreement_pct"] = int(round(rv["agreement"] * 100))
+    crit_rows = [c for d in bd.get("dimensions", []) for c in d.get("criteria", []) if c.get("state") == "assessed"] if bd.get("version") == 4 else []
+    ctx_ = {"kind_label": dict(KINDS).get(s.workspace.kind, s.workspace.kind), "strong_crit": sorted([c for c in crit_rows if c["score"] >= 75], key=lambda c: -c["score"])[:3], "weak_crit": sorted([c for c in crit_rows if c["score"] < 60], key=lambda c: c["score"])[:3],"s": s, "ws": s.workspace, "ev": ev, "rp": rp, "skills": skills, "stage_report": assessments.report(s) if len(s.stages or []) > 1 else [], "turns": s.turns.select_related("speaker"),
             "verified_false": [c for c in checks if c["classification"] == fnd.VERIFIED_FALSE and c.get("penalty_eligible")],   # the only external findings that can cost points
             "research_checks": [c for c in checks if not (c["classification"] == fnd.VERIFIED_FALSE and c.get("penalty_eligible"))],   # shown separately: never part of the performance score
             "dims_assessed": [d for d in bd.get("dimensions", []) if d.get("weight") and d.get("assessed")], "dims_unassessed": [d for d in bd.get("dimensions", []) if d.get("weight") and not d.get("assessed")],
@@ -715,6 +721,7 @@ def room_live_turns(request, pk):
         cand = t.get("role") == "candidate"; build = cand and bool(t.get("build"))
         text = (agents.BUILD_TAG + str(t.get("text", "")).strip())[:9000] if build else " ".join(str(t.get("text", "")).split())[:3000]
         if not text.strip() or text == agents.BUILD_TAG: continue
+        if not cand and panelflow.is_leak(text): continue   # the model narrating its own instructions ("I am silent and yield the floor") is not something the candidate was told
         if cand and not build and tsq.is_duplicate_turn(text, [x.text for x in s.turns.filter(role="candidate").order_by("-id")[:3]][::-1]): continue   # the same fragment sent twice
         asr = tsq.assess(text, agents.session_language(s)) if (cand and not build) else {}   # live transcription auto-detected languages before; every candidate turn is now checked against the interview's language
         turn = Turn.objects.create(session=s, speaker=None if cand else panel.get(t.get("speaker"), lead), role="candidate" if cand else "interviewer", text=text, offset=elapsed, asr=asr); saved += 1
@@ -723,6 +730,22 @@ def room_live_turns(request, pk):
             try: factcheck.start(turn, lastq.text if lastq else "")
             except Exception: pass
     return JsonResponse({"ok": True, "saved": saved})
+
+@login_required
+@require_POST
+@ajax
+def room_live_agenda(request, pk):
+    """The panel as ONE interview. Which area of the agenda is being tested now and who owns it (every dimension of the rubric, one by one, in order), plus what is already
+    settled (the candidate's name, that they have presented, areas finished) for whoever takes the floor next. The browser sends who holds the floor so a sweep stays with them."""
+    s = mine(Session, request, pk)
+    if s.status != "open": return JsonResponse({"ok": False})
+    try: body = json.loads(request.body or b"{}")
+    except ValueError: body = {}
+    elapsed = int((timezone.now() - s.started_at).total_seconds())
+    try: return JsonResponse(live.coordinate(s, elapsed, body.get("floor") if isinstance(body.get("floor"), int) else None))
+    except Exception:
+        logging.getLogger("readywise.live").exception("Live agenda could not be coordinated")   # the room falls back to its time-based hand-over
+        return JsonResponse({"ok": False})
 
 @login_required
 @require_POST
